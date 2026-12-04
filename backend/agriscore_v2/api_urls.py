@@ -1,0 +1,15 @@
+"""
+Routes API EXPÉRIMENTALES d'AgriScore v2 (désactivées par défaut,
+cf. settings.AGRISCORE_V2_ACTIF et agriscore_v2/api_views.py).
+"""
+
+from django.urls import path
+
+from .api_views import EvaluationDetailAPIView, EvaluationsParcelleAPIView
+
+app_name = 'agriscore-v2-api'
+
+urlpatterns = [
+    path('parcelles/<uuid:parcelle_id>/evaluations/', EvaluationsParcelleAPIView.as_view(), name='evaluations'),
+    path('evaluations/<uuid:pk>/', EvaluationDetailAPIView.as_view(), name='evaluation'),
+]

@@ -49,6 +49,9 @@ urlpatterns = [
     path('api/favoris/', include('messaging.urls')),
     path('api/notifications/', include('messaging.notifications_urls')),
 
+    # ── AgriScore v2 EXPÉRIMENTAL — 404 tant que AGRISCORE_V2_ACTIF est faux ──
+    path('api/agriscore-v2/', include('agriscore_v2.api_urls')),
+
     # ── OpenAPI / Swagger (drf-spectacular) ──
     path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
     path('api/schema/swagger-ui/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),

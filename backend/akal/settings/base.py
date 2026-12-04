@@ -72,6 +72,10 @@ INSTALLED_APPS = [
     # agents,orchestrateur}.py) ; l'app n'ajoute que le flag de config
     # (ConfigurationAgriScore) et l'endpoint /api/parcelles/<id>/passeport/.
     'agriscore',
+    # AgriScore v2 EXPÉRIMENTAL (aptitude FAO S1/S2/S3/N) : moteur pur dans
+    # agriscore/v2/, cette app n'ajoute que la persistance des évaluations et
+    # un endpoint interne désactivé par défaut (AGRISCORE_V2_ACTIF ci-dessous).
+    'agriscore_v2',
 ]
 
 MIDDLEWARE = [
@@ -494,6 +498,13 @@ CDSE_CLIENT_SECRET = env('CDSE_CLIENT_SECRET', default='')
 
 # Timeout (s) des appels HTTP des agents réels du pipeline AgriScore.
 AGRISCORE_HTTP_TIMEOUT_S = env.float('AGRISCORE_HTTP_TIMEOUT_S', default=10.0)
+
+# AgriScore v2 (expérimental) — endpoint interne /api/agriscore-v2/. Faux par
+# défaut PARTOUT (prod incluse) : les routes répondent 404 tant qu'il n'est
+# pas explicitement activé. Même activé, l'accès exige une permission du
+# modèle agriscore_v2.EvaluationAgriScoreV2 (cf. agriscore_v2/api_views.py) :
+# les seuils agronomiques ne sont pas encore validés.
+AGRISCORE_V2_ACTIF = env.bool('AGRISCORE_V2_ACTIF', default=False)
 
 
 # ──────────────────────────────────────────────
