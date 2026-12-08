@@ -94,6 +94,8 @@ export type ResumeEvaluationDTO = {
   id: string;
   culture: string;
   evalue_le: string;
+  /** Analyse groupée (une collecte, toutes les cultures) ; null pour une culture isolée. */
+  lot: string | null;
   classe: Classe | null;
   plancher: Classe;
   plafond: Classe;
@@ -137,6 +139,7 @@ export type RisqueDTO = {
 export type EvaluationDTO = {
   id: string;
   parcelle_id: string;
+  lot: string | null;
   culture: string;
   evalue_le: string;
   experimental: boolean;
@@ -172,6 +175,16 @@ export type CorpsEvaluation = {
   observations: Record<string, ObservationSaisie>;
   /** AKAL collecte d'abord les données disponibles (sources automatiques). */
   collecte_automatique?: boolean;
+};
+
+/** Analyse groupée : sans culture, toutes sont évaluées sur les mêmes données. */
+export type CorpsSuggestions = Omit<CorpsEvaluation, "culture">;
+
+/** Un lot : toutes les cultures évaluées sur une même collecte. */
+export type SuggestionsDTO = {
+  lot: string | null;
+  evalue_le: string | null;
+  evaluations: EvaluationDTO[];
 };
 
 /** Erreur de saisie renvoyée par le backend : {detail, code, champ}. */
@@ -219,8 +232,8 @@ export async function getEvaluationV2(id: string): Promise<EvaluationDTO | null>
   return lire<EvaluationDTO>(`/agriscore-v2/evaluations/${encodeURIComponent(id)}/`);
 }
 
-export async function evaluerV2(parcelleId: string, corps: CorpsEvaluation): Promise<EvaluationDTO> {
-  const res = await fetchWithAuth(`${API_URL}/agriscore-v2/parcelles/${encodeURIComponent(parcelleId)}/evaluations/`, {
+async function poster<T>(chemin: string, corps: unknown): Promise<T> {
+  const res = await fetchWithAuth(`${API_URL}${chemin}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(corps),
@@ -236,5 +249,20 @@ export async function evaluerV2(parcelleId: string, corps: CorpsEvaluation): Pro
     const champ = typeof corpsErreur.champ === "string" ? corpsErreur.champ : null;
     throw new ErreurSaisieV2(res.status, message, champ);
   }
-  return (await res.json()) as EvaluationDTO;
+  return (await res.json()) as T;
+}
+
+export async function evaluerV2(parcelleId: string, corps: CorpsEvaluation): Promise<EvaluationDTO> {
+  return poster<EvaluationDTO>(`/agriscore-v2/parcelles/${encodeURIComponent(parcelleId)}/evaluations/`, corps);
+}
+
+/** Le lot demandé, ou le plus récent du terrain. */
+export async function getSuggestionsV2(parcelleId: string, lot?: string): Promise<SuggestionsDTO | null> {
+  const qs = lot ? `?lot=${encodeURIComponent(lot)}` : "";
+  return lire<SuggestionsDTO>(`/agriscore-v2/parcelles/${encodeURIComponent(parcelleId)}/suggestions/${qs}`);
+}
+
+/** Une collecte pour le terrain, puis toutes les cultures évaluées dessus. */
+export async function suggererV2(parcelleId: string, corps: CorpsSuggestions): Promise<SuggestionsDTO> {
+  return poster<SuggestionsDTO>(`/agriscore-v2/parcelles/${encodeURIComponent(parcelleId)}/suggestions/`, corps);
 }

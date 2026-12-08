@@ -35,8 +35,10 @@ import {
   manques,
   provenance,
   recommandations,
+  titreFourchette,
   verdict,
   type Effet,
+  type SousCondition,
 } from "@/lib/agriscore-v2-presentation";
 import s from "./agriscore-v2.module.css";
 
@@ -106,6 +108,7 @@ export function ResultatV2({
   precision,
   onRelancer,
   enCours = false,
+  sousCondition = null,
 }: {
   evaluation: EvaluationDTO;
   nomCulture: string;
@@ -113,6 +116,8 @@ export function ResultatV2({
   precision: PrecisionLocalisation;
   onRelancer?: () => void;
   enCours?: boolean;
+  /** Ce que donneraient les seules données connues, et à quelle condition. */
+  sousCondition?: SousCondition | null;
 }) {
   const r = evaluation.resultat;
   const v = verdict(r);
@@ -156,6 +161,17 @@ export function ResultatV2({
           </p>
           <h2 id="titre-resultat" className={s.verdict}>{v.titre}</h2>
           <p className={s.verdictExplication}>{v.explication}</p>
+          {sousCondition && (
+            <p className={s.sousCondition} data-sous-condition>
+              <strong>
+                {sousCondition.conditions.map((c) => c.texte).join(" et ").replace(/^s/, "S")} :{" "}
+                {titreFourchette(sousCondition.plafond, sousCondition.plancher).toLowerCase()} (
+                {sousCondition.plafond === sousCondition.plancher ? sousCondition.plafond : `${sousCondition.plafond} à ${sousCondition.plancher}`}).
+              </strong>{" "}
+              {sousCondition.conditions.map((c) => c.detail).filter(Boolean).map((d) => `Cette culture reste ${d}.`).join(" ")}{" "}
+              Le pire cas ci-dessous reste affiché tant que l&apos;information manque.
+            </p>
+          )}
           {bloquants.length > 0 && (
             <p className={s.bloquants}>
               <strong>Ce qui empêche de conclure :</strong>{" "}

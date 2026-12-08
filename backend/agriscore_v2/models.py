@@ -26,6 +26,10 @@ class EvaluationAgriScoreV2(models.Model):
     # migration. La validité est contrôlée par le service à l'écriture.
     culture = models.CharField(max_length=32)
     evalue_le = models.DateTimeField(default=timezone.now, editable=False)
+    # Analyse groupée : une seule collecte pour le terrain, puis toutes les
+    # cultures évaluées sur les MÊMES données. Les évaluations d'un même lot
+    # partagent cet identifiant (null : évaluation d'une culture isolée).
+    lot = models.UUIDField(null=True, blank=True, editable=False, db_index=True)
     # Qui a déclenché l'évaluation (accès interne uniquement). SET_NULL : la
     # suppression d'un compte ne doit pas effacer l'historique agronomique.
     evalue_par = models.ForeignKey(

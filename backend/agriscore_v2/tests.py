@@ -4,6 +4,7 @@ Tests de l'intégration Django d'AgriScore v2 (expérimental).
 Les 41 tests du moteur pur vivent dans agriscore/v2/tests/ (sans Django).
 """
 
+import json
 import subprocess
 import sys
 from decimal import Decimal
@@ -17,6 +18,7 @@ from django.test import override_settings
 from rest_framework.test import APITestCase
 
 from agriscore.models import ConfigurationAgriScore
+from agriscore.v2 import PROFILS
 from agriscore.v2.profiles import PROFIL_VERSION, profil
 from agriscore.v2.schemas import MOTEUR_VERSION
 from agriscore_v2.empreinte import empreinte, instantane
@@ -594,3 +596,70 @@ class CollecteAutomatiqueTests(APITestCase):
         self.assertEqual(corps['parcelle']['cultures_annonce'], ['Olivier'])
         exacte = self.client.get(_url_evaluations(self.exacte.id)).json()['parcelle']
         self.assertEqual(exacte['precision_localisation'], 'parcelle')
+
+
+def _url_suggestions(parcelle_id, lot=None):
+    url = f'/api/agriscore-v2/parcelles/{parcelle_id}/suggestions/'
+    return f'{url}?lot={lot}' if lot else url
+
+
+@override_settings(AGRISCORE_V2_ACTIF=True)
+class SuggestionsTests(APITestCase):
+    """Une collecte par terrain, toutes les cultures sur les mêmes données."""
+
+    setUp = CollecteAutomatiqueTests.setUp
+
+    def _suggerer(self, parcelle, corps):
+        with patch.dict(module_collecte.AGENTS, _agents(self.appels)):
+            return self.client.post(_url_suggestions(parcelle.id), corps, format='json')
+
+    def test_une_seule_collecte_pour_toutes_les_cultures(self):
+        rep = self._suggerer(self.exacte, {'collecte_automatique': True})
+        self.assertEqual(rep.status_code, 201, rep.content)
+        corps = rep.json()
+        self.assertEqual({e['culture'] for e in corps['evaluations']}, set(PROFILS))
+        # Chaque agent n'est appelé qu'une fois, pas une fois par culture.
+        self.assertEqual(len(self.appels), 4)
+        # Mêmes données, même lot, même date pour toutes les cultures.
+        donnees = {json.dumps(e['resultat']['donnees_utilisees'], sort_keys=True) for e in corps['evaluations']}
+        self.assertEqual(len(donnees), 1)
+        self.assertEqual({e['lot'] for e in corps['evaluations']}, {corps['lot']})
+        self.assertEqual({e['evalue_le'] for e in corps['evaluations']}, {corps['evalue_le']})
+        self.assertEqual(EvaluationAgriScoreV2.objects.filter(lot=corps['lot']).count(), len(PROFILS))
+
+    def test_get_renvoie_le_dernier_lot_ou_celui_demande(self):
+        vide = self.client.get(_url_suggestions(self.exacte.id)).json()
+        self.assertEqual(vide, {'lot': None, 'evalue_le': None, 'evaluations': []})
+        premier = self._suggerer(self.exacte, {'collecte_automatique': True}).json()['lot']
+        second = self._suggerer(self.exacte, {}).json()['lot']
+        # Une évaluation isolée (sans lot) ne remplace pas le dernier lot.
+        self.client.post(_url_evaluations(self.exacte.id), {'culture': 'orge'}, format='json')
+        self.assertEqual(self.client.get(_url_suggestions(self.exacte.id)).json()['lot'], second)
+        demande = self.client.get(_url_suggestions(self.exacte.id, premier)).json()
+        self.assertEqual(demande['lot'], premier)
+        self.assertEqual(len(demande['evaluations']), len(PROFILS))
+        self.assertEqual(self.client.get(_url_suggestions(self.exacte.id, 'pas-un-uuid')).status_code, 400)
+        self.assertEqual(self.client.get(_url_suggestions(self.commune.id, premier)).status_code, 404)
+
+    def test_historique_expose_le_lot(self):
+        lot = self._suggerer(self.exacte, {}).json()['lot']
+        resumes = self.client.get(_url_evaluations(self.exacte.id)).json()['evaluations']
+        self.assertEqual({r['lot'] for r in resumes}, {lot})
+
+    def test_saisie_invalide_n_enregistre_rien(self):
+        rep = self._suggerer(self.exacte, {'observations': {'ph_eau': {'valeur': 15, 'statut': 'mesure'}}})
+        self.assertEqual(rep.status_code, 400)
+        self.assertFalse(EvaluationAgriScoreV2.objects.filter(parcelle=self.exacte).exists())
+
+    def test_limite_de_debit_comptee_une_fois_par_lot(self):
+        taux = {'agriscore_v2_collecte': '1/hour'}
+        with patch('rest_framework.throttling.ScopedRateThrottle.THROTTLE_RATES', taux):
+            codes = [self._suggerer(self.exacte, {'collecte_automatique': True}).status_code for _ in range(2)]
+        self.assertEqual(codes, [201, 429])
+
+    def test_permission_ajout_requise(self):
+        self.user.user_permissions.remove(Permission.objects.get(codename='add_evaluationagriscorev2'))
+        self.user = get_user_model().objects.get(pk=self.user.pk)
+        self.client.force_authenticate(self.user)
+        self.assertEqual(self._suggerer(self.exacte, {}).status_code, 403)
+        self.assertEqual(self.client.get(_url_suggestions(self.exacte.id)).status_code, 200)

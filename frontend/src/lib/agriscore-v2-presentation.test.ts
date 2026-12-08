@@ -1,15 +1,26 @@
 import { describe, expect, it } from "vitest";
 import type {
+  Classe,
   CritereCategorielDTO,
   CritereNumeriqueDTO,
+  CultureDTO,
+  EvaluationDTO,
   ObservationDTO,
   ResultatFacteurDTO,
   ResumeEvaluationDTO,
   RisqueDTO,
   SourceAutomatiqueDTO,
+  Statut,
 } from "./agriscore-v2-api";
 import {
+  analysesPassees,
   badgeAgriScore,
+  badgeSuggestion,
+  classerSuggestions,
+  resultatSousCondition,
+  seuilTresFavorable,
+  titreFourchette,
+  titreSuggestion,
   cleDepuisChamp,
   effetFacteur,
   fiabilite,
@@ -312,7 +323,7 @@ describe("verificationsRecommandees", () => {
 
 describe("dernieresParCulture", () => {
   const ev = (id: string, culture: string, evalue_le: string): ResumeEvaluationDTO => ({
-    id, culture, evalue_le, classe: "S2", plancher: "S2", plafond: "S2",
+    id, culture, evalue_le, lot: null, classe: "S2", plancher: "S2", plafond: "S2",
     conditionnel: false, referentiel_empreinte: "x", experimental: true,
   });
 
@@ -327,5 +338,88 @@ describe("dernieresParCulture", () => {
 
   it("historique vide → aucune ligne", () => {
     expect(dernieresParCulture([])).toEqual([]);
+  });
+});
+
+describe("suggestions : que cultiver ici ?", () => {
+  const num = (bandes: [Classe, number, number | "inf"][]): CritereNumeriqueDTO =>
+    ({ type: "numerique", valide: false, domaine: [0, "inf"], bandes });
+  const culture = (code: string, nom: string, selS1: number): CultureDTO => ({
+    code, nom, irrigation_attendue: false, besoin_irrigation_m3_ha_an: 0, ecw_max_dsm: 0, sources: [],
+    criteres: { salinite_ece_dsm: num([["S1", 0, selS1], ["S2", selS1, selS1 * 2], ["S3", selS1 * 2, selS1 * 3]]) },
+  });
+  const facteur = (nom: string, plafond: Classe, plancher: Classe, statut: Statut = "estime"): ResultatFacteurDTO =>
+    ({ nom, plafond, plancher, statut, valeur: statut === "inconnu" ? null : 1, raison: "", seuil_valide: false });
+  const evaluation = (code: string, facteurs: ResultatFacteurDTO[]): EvaluationDTO => {
+    const ordre: Classe[] = ["S1", "S2", "S3", "N"];
+    const pire = (cs: Classe[]) => cs.reduce((a, b) => (ordre.indexOf(a) >= ordre.indexOf(b) ? a : b));
+    const plafond = pire(facteurs.map((f) => f.plafond));
+    const plancher = pire(facteurs.map((f) => f.plancher));
+    return {
+      id: code, parcelle_id: "p", lot: "l", culture: code, evalue_le: "2026-12-08T10:00:00Z", experimental: true,
+      avertissements: [], moteur_version: "", profil_version: "", referentiel_empreinte: "", notes_entree: [],
+      resultat: {
+        classe: plafond === plancher ? plafond : null, plancher, plafond, conditionnel: plafond !== plancher,
+        facteurs_limitants: [], facteurs_incertains: [], facteurs, risques: [], donnees_utilisees: {}, seuils_non_valides: [],
+      },
+    };
+  };
+  const SEL_INCONNU = facteur("salinite_ece_dsm", "S1", "N", "inconnu");
+  const ORGE = culture("orge", "Orge (bour)", 6);
+  const AMANDIER = culture("amandier", "Amandier", 1.5);
+  const AGRUMES = culture("agrumes", "Agrumes", 1.7);
+
+  it("seuil très favorable : borne haute de la bande S1", () => {
+    expect(seuilTresFavorable(ORGE, "salinite_ece_dsm")).toBe(6);
+    expect(seuilTresFavorable(AMANDIER, "ph_eau")).toBeNull();
+  });
+
+  it("seule la salinité inconnue : fourchette des données connues, avec la condition", () => {
+    const ev = evaluation("orge", [facteur("ph_eau", "S1", "S2"), facteur("pente_pct", "S1", "S1"), SEL_INCONNU]);
+    expect(ev.resultat.plancher).toBe("N");
+    expect(resultatSousCondition(ev, ORGE)).toEqual({
+      plafond: "S1", plancher: "S2",
+      conditions: [{ facteur: "salinite_ece_dsm", texte: "si le sol n'est pas salé", detail: "très favorable jusqu'à 6 dS/m de sel" }],
+    });
+  });
+
+  it("pas de condition si le résultat est établi, si l'inconnue ne change rien, ou s'il y a plusieurs inconnues", () => {
+    expect(resultatSousCondition(evaluation("orge", [facteur("ph_eau", "S2", "S2", "mesure")]), ORGE)).toBeNull();
+    // La pluie à elle seule va déjà jusqu'à N : la salinité ne change rien.
+    expect(resultatSousCondition(evaluation("agrumes", [facteur("pluviometrie_mm", "S1", "N"), SEL_INCONNU]), AGRUMES)).toBeNull();
+    expect(resultatSousCondition(evaluation("orge", [
+      facteur("ph_eau", "S1", "S2"), SEL_INCONNU, facteur("profondeur_sol_cm", "S1", "N", "inconnu"),
+    ]), ORGE)).toBeNull();
+  });
+
+  it("classement : meilleure fourchette d'abord, puis la culture qui tolère le plus le sel", () => {
+    const connus = [facteur("ph_eau", "S1", "S2"), SEL_INCONNU];
+    const classees = classerSuggestions([
+      evaluation("agrumes", [facteur("pluviometrie_mm", "S1", "N"), SEL_INCONNU]),
+      evaluation("amandier", connus),
+      evaluation("orge", connus),
+    ], [ORGE, AMANDIER, AGRUMES]);
+    expect(classees.map((x) => x.culture.code)).toEqual(["orge", "amandier", "agrumes"]);
+    expect(classees.map(titreSuggestion)).toEqual(["Favorable (S1 à S2)", "Favorable (S1 à S2)", "Indéterminé (S1 à N)"]);
+    expect(classees.map(badgeSuggestion)).toEqual(["S1–S2", "S1–S2", "?"]);
+  });
+
+  it("titreFourchette : langage courant", () => {
+    expect(titreFourchette("S2", "S2")).toBe("Favorable avec contraintes");
+    expect(titreFourchette("S1", "S2")).toBe("Favorable");
+    expect(titreFourchette("S2", "S3")).toBe("Entre « Favorable avec contraintes » et « Peu favorable »");
+  });
+
+  it("historique regroupé par analyse, les évaluations isolées restent seules", () => {
+    const r = (id: string, lot: string | null, evalue_le: string): ResumeEvaluationDTO => ({
+      id, culture: id, evalue_le, lot, classe: "S2", plancher: "S2", plafond: "S2",
+      conditionnel: false, referentiel_empreinte: "x", experimental: true,
+    });
+    const groupes = analysesPassees([
+      r("a", null, "2026-12-07T10:00:00Z"),
+      r("b", "L1", "2026-12-08T10:00:00Z"),
+      r("c", "L1", "2026-12-08T10:00:00Z"),
+    ]);
+    expect(groupes.map((g) => [g.cle, g.resumes.length])).toEqual([["L1", 2], ["a", 1]]);
   });
 });

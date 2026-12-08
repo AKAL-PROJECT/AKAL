@@ -9,6 +9,10 @@ Endpoint EXPÉRIMENTAL AgriScore v2 — usage interne uniquement.
          ``agriscore_v2_collecte``)
     GET  /api/agriscore-v2/parcelles/<uuid>/evaluations/  → parcelle + historique (résumés)
     GET  /api/agriscore-v2/evaluations/<uuid>/            → une évaluation complète
+    POST /api/agriscore-v2/parcelles/<uuid>/suggestions/  → UNE collecte, toutes les
+         cultures évaluées sur les mêmes données (un « lot »)
+    GET  /api/agriscore-v2/parcelles/<uuid>/suggestions/?lot=<uuid>
+         → les évaluations d'un lot (le plus récent si ``lot`` est omis)
 
 Trois barrières, dans cet ordre :
   1. ``settings.AGRISCORE_V2_ACTIF`` (False par défaut) : sinon 404, comme si
@@ -24,6 +28,8 @@ interne, pas une fonctionnalité du propriétaire.
 """
 
 from __future__ import annotations
+
+import uuid
 
 from django.conf import settings
 from django.db.models import Count, F, Max, Q
@@ -42,7 +48,7 @@ from agriscore.v2.risks import GEL_PRINTANIER
 from agriscore_v2.collecte import FACTEURS_SANS_SOURCE, SOURCES, precision_localisation
 from agriscore_v2.empreinte import instantane
 from agriscore_v2.models import EvaluationAgriScoreV2
-from agriscore_v2.services import ErreurSaisie, evaluer_parcelle, representer
+from agriscore_v2.services import ErreurSaisie, evaluer_parcelle, evaluer_toutes_cultures, representer
 from annonces.models import Parcelle
 
 #: Nombre maximal d'évaluations listées pour une parcelle (les plus récentes).
@@ -77,12 +83,42 @@ def _erreur(exc: ErreurSaisie) -> Response:
     )
 
 
+def _lire_corps(corps) -> tuple[dict, bool]:
+    """Observations et drapeau de collecte d'un corps de POST (ErreurSaisie sinon)."""
+    if not isinstance(corps, dict):
+        raise ErreurSaisie("Le corps doit être un objet JSON.")
+    observations = corps.get('observations') or {}
+    if not isinstance(observations, dict):
+        raise ErreurSaisie("observations doit être un objet JSON.", champ='observations')
+    collecte = corps.get('collecte_automatique', False)
+    if not isinstance(collecte, bool):
+        raise ErreurSaisie("collecte_automatique doit être un booléen.", champ='collecte_automatique')
+    return observations, collecte
+
+
+_TROP_DE_COLLECTES = {
+    'detail': "Trop d'analyses automatiques pour le moment, réessayez plus tard.",
+    'code': 'limite_atteinte',
+}
+
+
+class _CollecteLimitee:
+    throttle_scope = 'agriscore_v2_collecte'
+
+    def _collecte_autorisee(self, request) -> bool:
+        # Throttle appliqué à la main, seulement quand des API externes peuvent
+        # être appelées : consulter l'historique ou évaluer avec ses seules
+        # données n'est pas limité par ce scope.
+        return ScopedRateThrottle().allow_request(request, self)
+
+
 def _resume(e: EvaluationAgriScoreV2) -> dict:
     r = e.resultat
     return {
         'id': str(e.id),
         'culture': e.culture,
         'evalue_le': e.evalue_le.isoformat(),
+        'lot': str(e.lot) if e.lot else None,
         'classe': r.get('classe'),
         'plancher': r.get('plancher'),
         'plafond': r.get('plafond'),
@@ -168,7 +204,7 @@ class ParcellesAPIView(_BaseAgriScoreV2):
         ]})
 
 
-class EvaluationsParcelleAPIView(_BaseAgriScoreV2):
+class EvaluationsParcelleAPIView(_CollecteLimitee, _BaseAgriScoreV2):
     @extend_schema(
         operation_id='agriscore_v2_evaluer',
         parameters=[OpenApiParameter('parcelle_id', str, OpenApiParameter.PATH)],
@@ -180,38 +216,21 @@ class EvaluationsParcelleAPIView(_BaseAgriScoreV2):
     )
     def post(self, request, parcelle_id):
         parcelle = get_object_or_404(Parcelle, pk=parcelle_id)
-        corps = request.data
-        if not isinstance(corps, dict):
-            return _erreur(ErreurSaisie("Le corps doit être un objet JSON."))
-        observations = corps.get('observations') or {}
-        if not isinstance(observations, dict):
-            return _erreur(ErreurSaisie("observations doit être un objet JSON.", champ='observations'))
-        collecte = corps.get('collecte_automatique', False)
-        if not isinstance(collecte, bool):
-            return _erreur(ErreurSaisie("collecte_automatique doit être un booléen.", champ='collecte_automatique'))
+        try:
+            observations, collecte = _lire_corps(request.data)
+        except ErreurSaisie as exc:
+            return _erreur(exc)
         if collecte and not self._collecte_autorisee(request):
-            return Response(
-                {'detail': "Trop d'analyses automatiques pour le moment, réessayez plus tard.",
-                 'code': 'limite_atteinte'},
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
+            return Response(_TROP_DE_COLLECTES, status=status.HTTP_429_TOO_MANY_REQUESTS)
         try:
             evaluation = evaluer_parcelle(
-                parcelle=parcelle, culture=corps.get('culture'),
+                parcelle=parcelle, culture=request.data.get('culture'),
                 observations=observations, utilisateur=request.user,
                 collecte_automatique=collecte,
             )
         except ErreurSaisie as exc:
             return _erreur(exc)
         return Response(representer(evaluation), status=status.HTTP_201_CREATED)
-
-    throttle_scope = 'agriscore_v2_collecte'
-
-    def _collecte_autorisee(self, request) -> bool:
-        # Throttle appliqué à la main, seulement quand des API externes peuvent
-        # être appelées : consulter l'historique ou évaluer avec ses seules
-        # données n'est pas limité par ce scope.
-        return ScopedRateThrottle().allow_request(request, self)
 
     @extend_schema(
         operation_id='agriscore_v2_historique',
@@ -242,3 +261,69 @@ class EvaluationDetailAPIView(_BaseAgriScoreV2):
     def get(self, request, pk):
         evaluation = get_object_or_404(EvaluationAgriScoreV2, pk=pk)
         return Response(representer(evaluation))
+
+
+def _lot(evaluations: list[EvaluationAgriScoreV2]) -> dict:
+    premiere = evaluations[0] if evaluations else None
+    return {
+        'lot': str(premiere.lot) if premiere and premiere.lot else None,
+        'evalue_le': premiere.evalue_le.isoformat() if premiere else None,
+        'evaluations': [representer(e) for e in evaluations],
+    }
+
+
+class SuggestionsParcelleAPIView(_CollecteLimitee, _BaseAgriScoreV2):
+    """« Que puis-je cultiver ici ? » : une collecte, toutes les cultures."""
+
+    @extend_schema(
+        operation_id='agriscore_v2_suggerer',
+        parameters=[OpenApiParameter('parcelle_id', str, OpenApiParameter.PATH)],
+        request=dict, responses={201: dict, 400: dict, 401: dict, 403: dict, 404: dict, 429: dict},
+        description="EXPÉRIMENTAL — collecte UNE fois les données du terrain puis évalue toutes "
+                    "les cultures sur ces mêmes données. Corps : {\"observations\"?: {…}, "
+                    "\"collecte_automatique\"?: bool}. Réponse : {lot, evalue_le, evaluations}.",
+    )
+    def post(self, request, parcelle_id):
+        parcelle = get_object_or_404(Parcelle, pk=parcelle_id)
+        try:
+            observations, collecte = _lire_corps(request.data)
+        except ErreurSaisie as exc:
+            return _erreur(exc)
+        if collecte and not self._collecte_autorisee(request):
+            return Response(_TROP_DE_COLLECTES, status=status.HTTP_429_TOO_MANY_REQUESTS)
+        try:
+            evaluations = evaluer_toutes_cultures(
+                parcelle=parcelle, observations=observations,
+                utilisateur=request.user, collecte_automatique=collecte,
+            )
+        except ErreurSaisie as exc:
+            return _erreur(exc)
+        return Response(_lot(evaluations), status=status.HTTP_201_CREATED)
+
+    @extend_schema(
+        operation_id='agriscore_v2_suggestions',
+        parameters=[
+            OpenApiParameter('parcelle_id', str, OpenApiParameter.PATH),
+            OpenApiParameter('lot', str, OpenApiParameter.QUERY, required=False),
+        ],
+        responses={200: dict, 400: dict, 401: dict, 403: dict, 404: dict},
+        description="EXPÉRIMENTAL — les évaluations d'un lot (le plus récent par défaut). "
+                    "{lot: null, evaluations: []} si le terrain n'a jamais été analysé en lot.",
+    )
+    def get(self, request, parcelle_id):
+        parcelle = get_object_or_404(Parcelle, pk=parcelle_id)
+        lot = request.query_params.get('lot')
+        if lot:
+            try:
+                lot = uuid.UUID(lot)
+            except ValueError:
+                return _erreur(ErreurSaisie("lot doit être un identifiant valide.", champ='lot'))
+        else:
+            lot = (parcelle.evaluations_agriscore_v2.filter(lot__isnull=False)
+                   .order_by('-evalue_le').values_list('lot', flat=True).first())
+        if not lot:
+            return Response({'lot': None, 'evalue_le': None, 'evaluations': []})
+        evaluations = list(parcelle.evaluations_agriscore_v2.filter(lot=lot).order_by('culture'))
+        if not evaluations:
+            raise NotFound()
+        return Response(_lot(evaluations))

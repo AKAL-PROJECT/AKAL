@@ -23,10 +23,12 @@ prime elle-même sur un champ de la parcelle ; chaque remplacement est noté.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Mapping
 from typing import Any
 
 from django.db import transaction
+from django.utils import timezone
 
 from agriscore.v2 import PROFILS, EntreeParcelle, Observation, StatutPreuve, evaluer
 from agriscore.v2.factors import ECW, IRRIGATION, VOLUME_EAU
@@ -163,6 +165,34 @@ def construire_entree(
     return EntreeParcelle(parcelle_id=str(parcelle.pk), observations=observations), notes
 
 
+def _resultat(entree: EntreeParcelle, culture: str):
+    try:
+        return evaluer(entree, culture)
+    except (TypeError, ValueError) as exc:
+        # Valeur hors domaine physique, catégorie inconnue, type incohérent :
+        # le moteur refuse plutôt que de classer N — on renvoie l'erreur.
+        raise ErreurSaisie(str(exc), champ='observations') from None
+
+
+def _enregistrer(*, parcelle, culture, resultat, notes, utilisateur, lot=None, evalue_le=None):
+    referentiel = instantane(charger_profil(culture))
+    extra = {'evalue_le': evalue_le} if evalue_le else {}
+    return EvaluationAgriScoreV2.objects.create(
+        parcelle=parcelle,
+        culture=culture,
+        evalue_par=utilisateur if getattr(utilisateur, 'is_authenticated', False) else None,
+        moteur_version=resultat.moteur_version,
+        profil_version=resultat.profil_version,
+        referentiel=referentiel,
+        referentiel_empreinte=empreinte(referentiel),
+        resultat=resultat.to_dict(),
+        notes_entree=notes,
+        experimental=True,
+        lot=lot,
+        **extra,
+    )
+
+
 def evaluer_parcelle(
     *, parcelle, culture: Any, observations=None, utilisateur=None,
     collecte_automatique: bool = False,
@@ -170,27 +200,32 @@ def evaluer_parcelle(
     """Valide, évalue, enregistre. Lève ErreurSaisie sur toute entrée invalide."""
     culture = valider_culture(culture)
     entree, notes = construire_entree(parcelle, observations, collecte_automatique)
-    try:
-        resultat = evaluer(entree, culture)
-    except (TypeError, ValueError) as exc:
-        # Valeur hors domaine physique, catégorie inconnue, type incohérent :
-        # le moteur refuse plutôt que de classer N — on renvoie l'erreur.
-        raise ErreurSaisie(str(exc), champ='observations') from None
-
-    referentiel = instantane(charger_profil(culture))
+    resultat = _resultat(entree, culture)
     with transaction.atomic():
-        return EvaluationAgriScoreV2.objects.create(
-            parcelle=parcelle,
-            culture=culture,
-            evalue_par=utilisateur if getattr(utilisateur, 'is_authenticated', False) else None,
-            moteur_version=resultat.moteur_version,
-            profil_version=resultat.profil_version,
-            referentiel=referentiel,
-            referentiel_empreinte=empreinte(referentiel),
-            resultat=resultat.to_dict(),
-            notes_entree=notes,
-            experimental=True,
-        )
+        return _enregistrer(parcelle=parcelle, culture=culture, resultat=resultat,
+                            notes=notes, utilisateur=utilisateur)
+
+
+def evaluer_toutes_cultures(
+    *, parcelle, observations=None, utilisateur=None, collecte_automatique: bool = False,
+) -> list[EvaluationAgriScoreV2]:
+    """Une seule collecte pour le terrain, puis TOUTES les cultures évaluées
+    sur la même entrée et enregistrées ensemble (même ``lot``, même date).
+
+    Les données appartiennent au terrain, pas à la culture : collecter une
+    fois garantit que deux cultures ne sont jamais comparées sur des données
+    obtenues à des moments différents. Rien n'est enregistré si une seule
+    évaluation échoue.
+    """
+    entree, notes = construire_entree(parcelle, observations, collecte_automatique)
+    resultats = [(code, _resultat(entree, code)) for code in PROFILS]
+    lot, maintenant = uuid.uuid4(), timezone.now()
+    with transaction.atomic():
+        return [
+            _enregistrer(parcelle=parcelle, culture=code, resultat=r, notes=notes,
+                         utilisateur=utilisateur, lot=lot, evalue_le=maintenant)
+            for code, r in resultats
+        ]
 
 
 def representer(evaluation: EvaluationAgriScoreV2) -> dict[str, Any]:
@@ -201,6 +236,7 @@ def representer(evaluation: EvaluationAgriScoreV2) -> dict[str, Any]:
     return {
         'id': str(evaluation.id),
         'parcelle_id': str(evaluation.parcelle_id),
+        'lot': str(evaluation.lot) if evaluation.lot else None,
         'culture': evaluation.culture,
         'evalue_le': evaluation.evalue_le.isoformat(),
         'experimental': evaluation.experimental,

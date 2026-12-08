@@ -11,6 +11,7 @@ import type {
   CorpsEvaluation,
   CritereCategorielDTO,
   CritereNumeriqueDTO,
+  CultureDTO,
   ObservationDTO,
   EvaluationDTO,
   ObservationSaisie,
@@ -638,4 +639,146 @@ export function dernieresParCulture(historique: ResumeEvaluationDTO[]): ResumeEv
     if (!actuelle || e.evalue_le > actuelle.evalue_le) parCulture.set(e.culture, e);
   }
   return [...parCulture.values()].sort((a, b) => (a.evalue_le < b.evalue_le ? 1 : -1));
+}
+
+// ── Suggestions : que cultiver sur ce terrain ? ───────────────────────
+//
+// Toutes les cultures sont évaluées sur la MÊME collecte (un « lot »). On
+// les range de la plus à la moins adaptée. Quand UNE seule inconnue (en
+// pratique la salinité) empêche de conclure, on dit à quelle condition le
+// résultat tient, au lieu d'afficher « Indéterminé » partout. Le moteur, lui,
+// garde N comme pire cas : rien n'est recalculé, on relit seulement les
+// bornes par facteur qu'il a renvoyées (classe globale = pire facteur).
+
+/** Au-delà, la condition ne dirait plus rien d'utile : le résultat reste indéterminé. */
+export const MAX_CONDITIONS = 1;
+
+const pire = (a: Classe, b: Classe): Classe => (ORDRE[a] >= ORDRE[b] ? a : b);
+
+export type Condition = {
+  facteur: string;
+  /** « si le sol n'est pas salé » */
+  texte: string;
+  /** « très favorable jusqu'à 6 dS/m » */
+  detail: string | null;
+};
+
+export type SousCondition = { plafond: Classe; plancher: Classe; conditions: Condition[] };
+
+/** Valeur jusqu'à laquelle un critère décroissant reste S1 (sel, pente…), si elle est finie. */
+export function seuilTresFavorable(culture: Pick<CultureDTO, "criteres">, facteur: string): number | null {
+  const critere = culture.criteres[facteur];
+  if (critere?.type !== "numerique") return null;
+  const bande = critere.bandes.find(([c, lo]) => c === "S1" && nombre(lo) <= 0);
+  if (!bande) return null;
+  const haut = nombre(bande[2]);
+  return Number.isFinite(haut) ? haut : null;
+}
+
+function condition(facteur: string, culture: Pick<CultureDTO, "criteres">): Condition {
+  if (facteur === "salinite_ece_dsm") {
+    const seuil = seuilTresFavorable(culture, facteur);
+    return {
+      facteur,
+      texte: "si le sol n'est pas salé",
+      detail: seuil === null ? null : `très favorable jusqu'à ${fmt(seuil)} dS/m de sel`,
+    };
+  }
+  return { facteur, texte: `si ${libelleFacteur(facteur).toLowerCase()} ne pose pas de problème`, detail: null };
+}
+
+/**
+ * La fourchette que donneraient les seules données connues, et à quelles
+ * conditions elle tient. ``null`` si le résultat est déjà établi, si aucune
+ * inconnue ne le change, ou s'il y a trop d'inconnues pour conclure.
+ */
+export function resultatSousCondition(
+  evaluation: Pick<EvaluationDTO, "resultat">,
+  culture: Pick<CultureDTO, "criteres">,
+): SousCondition | null {
+  const r = evaluation.resultat;
+  if (r.classe) return null;
+  const inconnus = r.facteurs.filter((f) => f.statut === "inconnu");
+  const connus = r.facteurs.filter((f) => f.statut !== "inconnu");
+  if (!inconnus.length || inconnus.length > MAX_CONDITIONS || !connus.length) return null;
+  const plafond = connus.map((f) => f.plafond).reduce(pire);
+  const plancher = connus.map((f) => f.plancher).reduce(pire);
+  if (plafond === r.plafond && plancher === r.plancher) return null;
+  return { plafond, plancher, conditions: inconnus.map((f) => condition(f.nom, culture)) };
+}
+
+/** « Très favorable », « Favorable » (S1 à S2) ou « Entre … et … ». */
+export function titreFourchette(plafond: Classe, plancher: Classe): string {
+  if (plafond === plancher) return POTENTIEL[plafond];
+  if (plafond === "S1" && plancher === "S2") return "Favorable";
+  return `Entre « ${POTENTIEL[plafond]} » et « ${POTENTIEL[plancher]} »`;
+}
+
+export type Suggestion = {
+  culture: CultureDTO;
+  evaluation: EvaluationDTO;
+  sousCondition: SousCondition | null;
+  /** Fourchette affichée et triée : celle sous condition quand elle existe. */
+  plafond: Classe;
+  plancher: Classe;
+  /** Sel toléré en restant très favorable (dS/m) : départage les ex aequo. */
+  toleranceSel: number | null;
+};
+
+/**
+ * Les cultures de la plus à la moins adaptée : meilleur cas, puis pire cas,
+ * puis les résultats sans condition avant ceux sous condition, puis — à
+ * égalité — la culture qui tolère le plus le sel, que l'inconnue menace le moins.
+ */
+export function classerSuggestions(evaluations: EvaluationDTO[], cultures: CultureDTO[]): Suggestion[] {
+  const parCode = new Map(cultures.map((c) => [c.code, c]));
+  const suggestions: Suggestion[] = [];
+  for (const evaluation of evaluations) {
+    const culture = parCode.get(evaluation.culture);
+    if (!culture) continue;
+    const sousCondition = resultatSousCondition(evaluation, culture);
+    suggestions.push({
+      culture,
+      evaluation,
+      sousCondition,
+      plafond: sousCondition?.plafond ?? evaluation.resultat.plafond,
+      plancher: sousCondition?.plancher ?? evaluation.resultat.plancher,
+      toleranceSel: seuilTresFavorable(culture, "salinite_ece_dsm"),
+    });
+  }
+  return suggestions.sort((a, b) =>
+    ORDRE[a.plafond] - ORDRE[b.plafond]
+    || ORDRE[a.plancher] - ORDRE[b.plancher]
+    || Number(!!a.sousCondition) - Number(!!b.sousCondition)
+    || (b.toleranceSel ?? -Infinity) - (a.toleranceSel ?? -Infinity)
+    || a.culture.nom.localeCompare(b.culture.nom, "fr"));
+}
+
+/** Titre d'une suggestion : « Favorable (S1 à S2) », sinon le titre du moteur. */
+export function titreSuggestion(s: Suggestion): string {
+  if (!s.sousCondition) return titreResultat(s.evaluation.resultat);
+  const { plafond, plancher } = s.sousCondition;
+  return `${titreFourchette(plafond, plancher)} (${plafond === plancher ? plafond : `${plafond} à ${plancher}`})`;
+}
+
+/** Badge d'une suggestion, lu sur la fourchette affichée. */
+export function badgeSuggestion(s: Suggestion): string {
+  return badgeAgriScore({ classe: s.plafond === s.plancher ? s.plafond : null, plafond: s.plafond, plancher: s.plancher });
+}
+
+export type AnalysePassee = { cle: string; lot: string | null; evalue_le: string; resumes: ResumeEvaluationDTO[] };
+
+/**
+ * Historique regroupé par analyse : un lot = une ligne. Les anciennes
+ * évaluations d'une culture isolée (sans lot) restent une ligne chacune.
+ */
+export function analysesPassees(historique: ResumeEvaluationDTO[]): AnalysePassee[] {
+  const groupes = new Map<string, AnalysePassee>();
+  for (const h of historique) {
+    const cle = h.lot ?? h.id;
+    const g = groupes.get(cle) ?? { cle, lot: h.lot, evalue_le: h.evalue_le, resumes: [] };
+    g.resumes.push(h);
+    groupes.set(cle, g);
+  }
+  return [...groupes.values()].sort((a, b) => (a.evalue_le < b.evalue_le ? 1 : -1));
 }
