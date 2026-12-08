@@ -80,7 +80,11 @@
           ]
         },
         "options": {},
-        "optimizeResponse": true
+        "optimizeResponse": true,
+        "responseType": "json",
+        "dataField": "results",
+        "fieldsToInclude": "selected",
+        "fields": "titre, slug, prix_mad, source, demonstration, parcelle.surface_ha, parcelle.statut_foncier, parcelle.acces_eau, parcelle.topographie, parcelle.region.nom"
       },
       "type": "n8n-nodes-base.httpRequestTool",
       "typeVersion": 4.5,
