@@ -77,3 +77,39 @@ class EvaluationAgriScoreV2(models.Model):
     @property
     def donnees_entree(self) -> dict:
         return self.resultat.get('donnees_utilisees', {})
+
+
+class RapportAgriScore(models.Model):
+    """
+    Rapport AgriScore (sections A–E) d'une annonce de DÉMONSTRATION
+    (2026-12-08, cf. ``preparer_demo_agriscore``). Aucun rapport n'est produit
+    pour une annonce réelle : le service refuse toute parcelle non ``is_demo``.
+
+    Le rapport est un instantané figé : il porte les observations utilisées
+    (identiques à celles du score v1 et des évaluations v2), leur empreinte,
+    la provenance (versions du pipeline v1, du moteur v2, des profils de
+    culture et du fichier de démonstration) et l'empreinte du contenu.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    annonce = models.OneToOneField(
+        'annonces.Annonce', on_delete=models.CASCADE, related_name='rapport_agriscore',
+    )
+    genere_le = models.DateTimeField(default=timezone.now)
+    version_rapport = models.CharField(max_length=32)
+    # Lot des évaluations v2 (agriscore_v2_evaluation.lot) sur lequel repose
+    # la section D : les 6 cultures, mêmes données, même instant.
+    lot_evaluations = models.UUIDField()
+    observations = models.JSONField()
+    empreinte_observations = models.CharField(max_length=64)
+    provenance = models.JSONField()
+    contenu = models.JSONField()
+    empreinte_contenu = models.CharField(max_length=64)
+
+    class Meta:
+        db_table = 'agriscore_v2_rapport'
+        verbose_name = 'rapport AgriScore (démonstration)'
+        verbose_name_plural = 'rapports AgriScore (démonstration)'
+
+    def __str__(self) -> str:
+        return f"Rapport AgriScore — annonce {self.annonce_id} — {self.genere_le:%Y-%m-%d %H:%M}"

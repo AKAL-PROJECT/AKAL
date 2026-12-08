@@ -895,6 +895,14 @@ _CLES_PASSEPORT = {
     "dimensions_indisponibles",
     "cultures_suggerees",
     "avertissement",
+    # Ajouts du 2026-12-08 (score_global inchangé) : fourchette quand une
+    # dimension manque, sous-score agronomique, lecture séparée NDVI/accès.
+    "score_provisoire",
+    "score_plancher",
+    "score_plafond",
+    "potentiel_agronomique",
+    "lecture_dimensions",
+    "pipeline_version",
 }
 
 
@@ -1316,15 +1324,16 @@ class PipelineAvecTopoReelTests(AgentReelTestCase):
         self.assertEqual(
             [type(a).__name__ for a in AGENTS_DEFAUT],
             [
-                "AgentSolReel",
-                "AgentClimatReel",
+                "AgentSolPrioritaire",
+                "AgentClimatChirps",
                 "AgentNdviReel",
-                "AgentTopoOpenMeteo",
-                "AgentAccesReel",
+                "AgentTopoCopernicus",
+                "AgentAccesOSM",
             ],
         )
         self.assertTrue(all(a.mode == "reel" for a in AGENTS_DEFAUT))
-        # Topo par défaut = Open-Meteo (keyless) ; OpenTopography reste dispo.
+        # Sources gratuites compatibles avec un usage commercial (2026-12-08) :
+        # iSDAsoil→SoilGrids, CHIRPS v3, Sentinel-2, Copernicus GLO-30, OSM local.
         self.assertEqual([a.dimension for a in AGENTS_DEFAUT].count("topo"), 1)
 
     def test_pipeline_topo_reel_nominal(self):

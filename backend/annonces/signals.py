@@ -48,6 +48,8 @@ def _declencher_alertes_si_nouvellement_en_ligne(sender, instance, created, **kw
     deja_en_ligne = statut_avant == Annonce.StatutAnnonce.EN_LIGNE
     if created or deja_en_ligne or instance.statut != Annonce.StatutAnnonce.EN_LIGNE:
         return
+    if instance.is_demo:
+        return  # annonce fictive : jamais d'alerte vers de vrais utilisateurs
 
     annonce_id = instance.pk
 
@@ -66,6 +68,8 @@ def _alerter_moderateurs_si_mise_en_attente(sender, instance, created, **kwargs)
     statut_avant = getattr(instance, '_statut_avant_sauvegarde', None)
     if instance.statut != Annonce.StatutAnnonce.EN_ATTENTE or statut_avant == Annonce.StatutAnnonce.EN_ATTENTE:
         return
+    if instance.is_demo:
+        return  # annonce fictive : jamais de notification aux modérateurs
     annonce_id, raison = instance.pk, instance.motif_moderation or "Mise en attente de revue."
 
     def _dispatcher():

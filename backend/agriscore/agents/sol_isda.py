@@ -120,6 +120,7 @@ Lecteur = Callable[[str, int, float, float], "float | None"]
 
 class AgentSolIsda(Agent):
     dimension = "sol"
+    nature = "estimation de modèle (cartographie numérique des sols)"
     source = "iSDAsoil v1 (iSDA), maille 30 m, horizon 0-20 cm"
     resolution_m = 30
     zone_tampon_m = 0

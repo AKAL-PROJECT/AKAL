@@ -107,7 +107,26 @@ export default function CardParcelle({ parcelle, enComparaison, onToggleComparai
             alignItems: "flex-start",
           }}
         >
-          {a.badge && (
+          {a.demonstration && (
+            <span
+              data-testid="badge-demonstration"
+              title="Annonce fictive, créée pour la démonstration d'AgriScore"
+              style={{
+                fontSize: "10px",
+                fontWeight: 700,
+                letterSpacing: "0.04em",
+                textTransform: "uppercase",
+                padding: "3px 9px",
+                borderRadius: "var(--radius-full)",
+                color: "white",
+                backgroundColor: "var(--color-terre-texte, #7a4b1e)",
+                boxShadow: "var(--shadow-1)",
+              }}
+            >
+              Démonstration
+            </span>
+          )}
+          {a.badge && !a.demonstration && (
             <span
               style={{
                 fontSize: "10px",

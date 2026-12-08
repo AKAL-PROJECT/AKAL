@@ -9,12 +9,20 @@
 // des annonces `interne` ; cette distinction est un garde-fou pour tout
 // environnement qui exposerait le jeu scrapé.
 
-export type SourceAnnonce = "interne" | "avito" | "mubawab" | (string & {});
+export type SourceAnnonce = "interne" | "avito" | "mubawab" | "synthetic_demo" | (string & {});
 
 export const LABEL_SOURCE: Record<string, string> = {
   avito: "Avito",
   mubawab: "Mubawab",
+  synthetic_demo: "Démonstration",
 };
+
+// Annonce de démonstration ENTIÈREMENT FICTIVE (preparer_demo_agriscore) :
+// badge « Démonstration », bandeau « Données fictives », « Localisation
+// fictive » sur la carte, aucun contact possible.
+export function estDemonstration(source: SourceAnnonce | null | undefined): boolean {
+  return source === "synthetic_demo";
+}
 
 // `undefined` (annonce mock, DTO ancien) est traité comme interne : par
 // défaut on ne masque rien.

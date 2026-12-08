@@ -46,6 +46,8 @@ def notifier_nouveau_message(sender, instance, created, **kwargs):
 
     conversation = instance.conversation
     annonce = conversation.annonce
+    if annonce.is_demo:
+        return  # annonce fictive : aucune notification, aucun email
     destinataire = (
         annonce.proprietaire if instance.auteur_id == conversation.initiateur_id else conversation.initiateur
     )
@@ -76,7 +78,7 @@ def notifier_nouveau_favori(sender, instance, created, **kwargs):
         return
 
     annonce = instance.annonce
-    if instance.user_id == annonce.proprietaire_id:
+    if instance.user_id == annonce.proprietaire_id or annonce.is_demo:
         return
 
     Notification.objects.create(
@@ -95,7 +97,7 @@ def notifier_nouvelle_conversation(sender, instance, created, **kwargs):
         return
 
     annonce = instance.annonce
-    if instance.initiateur_id == annonce.proprietaire_id:
+    if instance.initiateur_id == annonce.proprietaire_id or annonce.is_demo:
         return
 
     Notification.objects.create(

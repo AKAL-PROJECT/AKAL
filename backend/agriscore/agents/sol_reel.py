@@ -29,6 +29,7 @@ _CONFIANCE_NOMINALE = 0.70       # produit modélisé à 250 m
 
 class AgentSolReel(Agent):
     dimension = "sol"
+    nature = "estimation de modèle (cartographie numérique des sols)"
     source = "SoilGrids v2.0 (ISRIC), horizon 0-5 cm"
     resolution_m = 250
     zone_tampon_m = 250

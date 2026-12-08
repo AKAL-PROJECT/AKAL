@@ -26,6 +26,7 @@ Redis reste une optimisation : cache injoignable ⇒ on recalcule (jamais un
 
 import logging
 
+from django.conf import settings
 from django.core.cache import cache
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -35,7 +36,8 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from agriscore.models import ConfigurationAgriScore, StatistiquePasseport
-from agriscore.passeport import passeport_parcelle
+from agriscore.orchestrateur import PIPELINE_VERSION
+from agriscore.passeport import passeport_demo, passeport_parcelle
 from annonces.models import Annonce, Parcelle
 from annonces.serializers import _flouter_position
 
@@ -108,15 +110,26 @@ class PasseportParcelleAPIView(APIView):
     )
     def get(self, request, parcelle_id):
         parcelle = get_object_or_404(
-            Parcelle.objects.only('id', 'latitude', 'longitude'), pk=parcelle_id
+            Parcelle.objects.only('id', 'latitude', 'longitude', 'is_demo', 'metadata'), pk=parcelle_id
         )
+        if parcelle.is_demo:
+            # Parcelle de démonstration fictive : JAMAIS de collecte réelle sur
+            # ses coordonnées inventées. Passeport calculé par les mêmes
+            # fonctions de score, sur ses observations synthétiques (pur, sans
+            # réseau, déterministe) — donc ni cache, ni limiteur nécessaires.
+            # Démonstration désactivée : la parcelle n'existe pas pour le public.
+            if not getattr(settings, 'AKAL_DEMO_ACTIVE', False):
+                return Response({'detail': 'Introuvable.'}, status=status.HTTP_404_NOT_FOUND)
+            return Response(passeport_demo(parcelle))
         if parcelle.latitude is None or parcelle.longitude is None:
             return Response(
                 {'detail': "Parcelle non géolocalisée : passeport indisponible."},
                 status=status.HTTP_422_UNPROCESSABLE_ENTITY,
             )
 
-        cle_resultat = f"agriscore:passeport:{parcelle.id}:v{ConfigurationAgriScore.version()}"
+        cle_resultat = (
+            f"agriscore:passeport:{parcelle.id}:v{ConfigurationAgriScore.version()}:{PIPELINE_VERSION}"
+        )
         en_cache = _cache_get(cle_resultat)
         if en_cache is not None:
             StatistiquePasseport.enregistrer_consultation()

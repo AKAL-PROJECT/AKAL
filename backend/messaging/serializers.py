@@ -135,7 +135,8 @@ class EnvoyerMessageSerializer(serializers.Serializer):
     aux réponses du propriétaire.
     """
 
-    annonce = serializers.PrimaryKeyRelatedField(queryset=Annonce.objects.en_ligne())
+    # .reelles() : on n'écrit jamais au vendeur fictif d'une annonce de démonstration.
+    annonce = serializers.PrimaryKeyRelatedField(queryset=Annonce.objects.en_ligne().reelles())
     contenu = serializers.CharField(max_length=4000, trim_whitespace=True)
 
     def validate_contenu(self, value):

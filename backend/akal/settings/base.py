@@ -552,6 +552,12 @@ MODERATION_ALERTES_EMAIL = env.bool('MODERATION_ALERTES_EMAIL', default=True)
 # données scrapées de test, même si elles ont été importées par erreur.
 AKAL_DATASET = env('AKAL_DATASET', default='simulated')
 
+# Annonces de DÉMONSTRATION (source='synthetic_demo', 2026-12-08) : trois
+# annonces entièrement fictives, créées par `manage.py preparer_demo_agriscore`.
+# Désactivé par défaut : un déploiement qui ne définit pas cette variable ne
+# les sert jamais, même si elles existent en base.
+AKAL_DEMO_ACTIVE = env.bool('AKAL_DEMO_ACTIVE', default=False)
+
 
 # ──────────────────────────────────────────────
 # EMAIL — notifications transactionnelles (réinitialisation de mot de passe)

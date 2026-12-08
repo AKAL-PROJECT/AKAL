@@ -90,6 +90,12 @@ class Parcelle(models.Model):
     longitude = models.FloatField(null=True, blank=True)
     geom = gis_models.PointField(srid=4326, null=True, blank=True)
     metadata = models.JSONField(default=dict, blank=True)
+    # Parcelle ENTIÈREMENT FICTIVE (démonstration, 2026-12-08, cf.
+    # preparer_demo_agriscore) : coordonnées inventées, jamais transmises à
+    # une collecte réelle (Passeport v1, AgriScore v2), jamais comptée dans
+    # les statistiques. Les observations fictives vivent dans
+    # metadata['synthetic_demo'].
+    is_demo = models.BooleanField(default=False, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -183,6 +189,10 @@ class Annonce(models.Model):
         INTERNE = 'interne', 'Interne'
         AVITO = 'avito', 'Avito'
         MUBAWAB = 'mubawab', 'Mubawab'
+        # Annonce de démonstration entièrement fictive (2026-12-08) : visible
+        # seulement si settings.AKAL_DEMO_ACTIVE, exclue de toute statistique,
+        # alerte, notification et messagerie.
+        SYNTHETIC_DEMO = 'synthetic_demo', 'Démonstration (fictive)'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     parcelle = models.ForeignKey(
@@ -228,6 +238,12 @@ class Annonce(models.Model):
     source_id = models.CharField(max_length=64, null=True, blank=True)
     source_url = models.URLField(max_length=500, null=True, blank=True)
     date_publication = models.DateTimeField(blank=True, null=True)
+    # Épinglage TEMPORAIRE en tête du catalogue (2026-12-08, annonces de
+    # démonstration) : actif seulement tant que epingle_jusqu_a est dans le
+    # futur ; rang croissant = plus haut. Ne change jamais l'ordre relatif des
+    # autres annonces (cf. AnnonceListCreateAPIView.filter_queryset).
+    epingle_rang = models.PositiveSmallIntegerField(null=True, blank=True)
+    epingle_jusqu_a = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -303,6 +319,10 @@ class Annonce(models.Model):
             base_slug = slugify(self.titre)
             self.slug = f"{base_slug}-{str(self.id)[:8]}"
         super().save(*args, **kwargs)
+
+    @property
+    def is_demo(self) -> bool:
+        return self.source == self.Source.SYNTHETIC_DEMO
 
     def can_publish(self):
         """

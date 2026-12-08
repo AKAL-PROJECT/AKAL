@@ -145,6 +145,50 @@ def agreger_scores(
     }
 
 
+#: Dimensions qui décrivent le potentiel agronomique du terrain lui-même. Le
+#: NDVI décrit l'état ACTUEL de la végétation (usage, jachère) et l'accès la
+#: valorisation : présentés à part (2026-12-08), sans changer score_global.
+DIMENSIONS_AGRONOMIQUES: tuple[str, ...] = ("sol", "climat", "topo")
+
+
+def fourchette_score(detail: Mapping[str, dict], dimensions: Iterable[str] | None = None) -> dict:
+    """Score et fourchette d'un ensemble de dimensions, à partir du détail
+    renvoyé par :func:`agreger_scores` — sans aucun nouveau poids.
+
+    * ``score`` : même formule que ``score_global`` (poids nominal × confiance,
+      renormalisé sur les dimensions disponibles). Sur les 5 dimensions, il
+      est identique à ``score_global``.
+    * ``plancher`` / ``plafond`` : chaque dimension MANQUANTE reprend son poids
+      nominal (× la confiance moyenne des dimensions disponibles) avec une
+      note de 0, puis de 100. La renormalisation ne peut donc plus cacher
+      qu'une dimension faible a disparu : l'écart plancher–plafond la montre.
+    * ``partiel`` : au moins une dimension manque.
+    """
+    dims = list(detail) if dimensions is None else [d for d in dimensions if d in detail]
+    dispo = [d for d in dims if detail[d]["statut"] == "ok" and detail[d]["sous_score"] is not None]
+    manquantes = [d for d in dims if d not in dispo]
+    if not dispo:
+        return {"score": None, "plancher": None, "plafond": None, "partiel": True,
+                "dimensions": dims, "dimensions_manquantes": manquantes}
+    w = {d: detail[d]["poids_nominal"] * detail[d]["confiance"] for d in dispo}
+    somme_w = sum(w.values())
+    if somme_w <= 0:
+        return {"score": None, "plancher": None, "plafond": None, "partiel": True,
+                "dimensions": dims, "dimensions_manquantes": manquantes}
+    confiance_moy = sum(detail[d]["confiance"] for d in dispo) / len(dispo)
+    w_manquant = sum(detail[d]["poids_nominal"] * confiance_moy for d in manquantes)
+    numerateur = sum(w[d] * detail[d]["sous_score"] for d in dispo)
+    total = somme_w + w_manquant
+    return {
+        "score": round(numerateur / somme_w, 2),
+        "plancher": round(numerateur / total, 2),
+        "plafond": round((numerateur + 100 * w_manquant) / total, 2),
+        "partiel": bool(manquantes),
+        "dimensions": dims,
+        "dimensions_manquantes": manquantes,
+    }
+
+
 # ──────────────────────────────────────────────────────────────────────
 # Validation des entrées
 # ──────────────────────────────────────────────────────────────────────

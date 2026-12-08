@@ -242,12 +242,13 @@ export default function PasseportAgronomiqueScreen({ parcelle }: { parcelle: Par
         <div className="card" style={{ padding: "18px", breakInside: "avoid" }}>
           <ul style={{ margin: 0, paddingLeft: "18px", fontSize: "13px", color: "var(--color-secondaire)", lineHeight: 1.8 }}>
             <li>
-              Cinq dimensions collectées auprès de sources ouvertes (SoilGrids, Open-Meteo, Sentinel-2,
-              Copernicus DEM, OpenStreetMap), agrégées en un potentiel pondéré sur 100.
+              Cinq dimensions collectées auprès de sources ouvertes et gratuites (iSDAsoil / SoilGrids,
+              CHIRPS, Sentinel-2, Copernicus DEM, OpenStreetMap), agrégées en un potentiel pondéré sur 100.
             </li>
             <li>
               Chaque dimension porte sa source, sa résolution et une confiance : une dimension indisponible
-              sort du calcul, le score et la fiabilité portent alors sur les autres.
+              sort du calcul : le score porte alors sur les autres et une fourchette (plancher – plafond)
+              indique jusqu'où la dimension manquante pourrait le faire varier.
             </li>
             <li>Un point GPS avec zone tampon ne représente pas toute la surface d&apos;une parcelle irrégulière.</li>
             <li>

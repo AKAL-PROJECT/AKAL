@@ -40,13 +40,13 @@ from urllib.parse import quote
 from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from django.db.models import Count, F, Q, Sum
+from django.db.models import Case, Count, F, IntegerField, Q, Sum, When
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django_filters import rest_framework as dj_filters
 from rest_framework import generics, permissions, serializers, status
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.fields import ImageField as DRFImageField
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
@@ -304,6 +304,32 @@ class AnnonceListCreateAPIView(generics.ListCreateAPIView):
             return [UserRateThrottle(), ScopedRateThrottle()]
         return super().get_throttles()
 
+    def filter_queryset(self, queryset):
+        """Filtres et tri habituels, puis épinglage temporaire en tête.
+
+        L'épinglage (annonces de démonstration, 2026-12-08) est appliqué APRÈS
+        le tri demandé (``?ordering=`` compris) : les annonces épinglées et
+        encore valides passent devant, par rang croissant ; toutes les autres
+        gardent exactement leur ordre relatif (même clés de tri, ajoutées
+        derrière la clé d'épinglage).
+        """
+        queryset = super().filter_queryset(queryset)
+        if self.request.method != 'GET':
+            return queryset
+        ordre = list(queryset.query.order_by) or list(Annonce._meta.ordering)
+        # Départage stable par `id` (comme Meta.ordering) : sans lui, deux
+        # annonces à égalité sur ?ordering= (même surface, même prix)
+        # n'avaient aucun ordre relatif garanti d'une requête à l'autre.
+        if not any(str(c).lstrip('-') in ('id', 'pk') for c in ordre):
+            ordre.append('id')
+        return queryset.annotate(
+            _rang_epingle=Case(
+                When(epingle_jusqu_a__gt=timezone.now(), epingle_rang__isnull=False, then=F('epingle_rang')),
+                default=None,
+                output_field=IntegerField(),
+            ),
+        ).order_by(F('_rang_epingle').asc(nulls_last=True), *ordre)
+
     def get_queryset(self):
         if self.request.method == 'POST':
             return Annonce.objects.none()  # non utilisé en écriture, requis par le mixin
@@ -358,7 +384,8 @@ def stats_annonces_par_region():
     Returns:
         ``[{"region": RegionOfficielle, "count": int}, ...]``
     """
-    queryset = Annonce.objects.en_ligne().dataset_actif()
+    # .reelles() : les annonces de démonstration fictives ne comptent jamais.
+    queryset = Annonce.objects.en_ligne().dataset_actif().reelles()
     return [
         {
             'region': region,
@@ -415,6 +442,43 @@ class AnnonceDetailAPIView(generics.RetrieveAPIView):
             .dataset_actif()
             .with_relations()
         )
+
+
+class RapportAgriScoreDemoAPIView(generics.GenericAPIView):
+    """
+    GET /api/annonces/<slug>/rapport-agriscore/
+
+    Rapport AgriScore (sections A–E) d'une annonce de DÉMONSTRATION. Public,
+    en lecture seule. 404 pour toute annonce réelle (aucun rapport n'est
+    produit pour elles), pour une démo invisible (AKAL_DEMO_ACTIVE=0) ou
+    sans rapport généré (cf. preparer_demo_agriscore).
+    """
+
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request, slug):
+        from agriscore_v2.models import RapportAgriScore
+
+        rapport = (
+            RapportAgriScore.objects
+            .filter(
+                annonce__slug=slug,
+                annonce__source=Annonce.Source.SYNTHETIC_DEMO,
+                annonce__parcelle__is_demo=True,
+                annonce__in=Annonce.objects.en_ligne().dataset_actif(),
+            )
+            .first()
+        )
+        if rapport is None:
+            raise NotFound("Aucun rapport AgriScore pour cette annonce.")
+        return Response({
+            'annonce_slug': slug,
+            'genere_le': rapport.genere_le.isoformat(),
+            'version_rapport': rapport.version_rapport,
+            'empreinte_contenu': rapport.empreinte_contenu,
+            'empreinte_observations': rapport.empreinte_observations,
+            **rapport.contenu,
+        })
 
 
 # Fenêtre de déduplication du comptage de vues : une fiche vue plusieurs fois
@@ -476,9 +540,12 @@ class EnregistrerVueAPIView(APIView):
 
     def post(self, request, pk):
         annonce = get_object_or_404(
-            Annonce.objects.en_ligne().dataset_actif().only('id'),
+            Annonce.objects.en_ligne().dataset_actif().only('id', 'source'),
             pk=pk,
         )
+        if annonce.is_demo:
+            # Annonce de démonstration fictive : jamais comptée dans les vues.
+            return Response(status=status.HTTP_204_NO_CONTENT)
 
         cle_dedup = f"vue:{annonce.id}:{_empreinte_lecteur(request)}"
         deja_vu = False
@@ -765,6 +832,8 @@ class SignalementCreateAPIView(APIView):
 
     def post(self, request, pk):
         annonce = get_object_or_404(Annonce.objects.en_ligne().dataset_actif(), pk=pk)
+        if annonce.is_demo:
+            raise PermissionDenied("Annonce de démonstration fictive : elle ne peut pas être signalée.")
         if annonce.proprietaire_id == request.user.id:
             raise PermissionDenied("Vous ne pouvez pas signaler votre propre annonce.")
         serializer = SignalementCreationSerializer(data=request.data)
@@ -1184,6 +1253,9 @@ class WhatsAppLienAPIView(APIView):
             Annonce.objects.en_ligne().dataset_actif().select_related('parcelle', 'proprietaire'),
             pk=pk,
         )
+        if annonce.is_demo:
+            # Vendeur fictif : aucun lien ne doit pouvoir joindre un vrai numéro.
+            return Response({'whatsapp_lien': None})
         numero = _numero_whatsapp(getattr(annonce.proprietaire, 'telephone', None))
         if not numero:
             return Response({'whatsapp_lien': None})

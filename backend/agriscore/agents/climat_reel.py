@@ -31,6 +31,7 @@ _CONFIANCE_NOMINALE = 0.85
 
 class AgentClimatReel(Agent):
     dimension = "climat"
+    nature = "réanalyse climatique (modèle)"
     source = "Open-Meteo archive (ERA5), normale 1991-2020"
     resolution_m = 11_000        # maille ERA5 ≈ 11 km
     zone_tampon_m = 0            # valeur au point (maille du modèle)

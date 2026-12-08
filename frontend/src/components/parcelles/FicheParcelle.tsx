@@ -20,6 +20,7 @@ import { useComparateur } from "@/hooks/useComparateur";
 import { COMPARATEUR_MAX } from "./comparateurStorage";
 import { formatMAD, formatPrixM2 } from "@/lib/format";
 import { estSourceExterne, libelleSource } from "@/lib/annonce-source";
+import { BandeauDemonstration, EncartDemonstration } from "./DemonstrationFiche";
 import { signalerVueFiche } from "@/lib/vue-beacon";
 import {
   MapPin,
@@ -167,6 +168,10 @@ export default function FicheParcelle({
         <span style={{ color: "var(--color-texte)" }}>{a.titre}</span>
       </nav>
 
+      {a.demonstration && (
+        <BandeauDemonstration slug={a.slug} rapportDisponible={!!a.rapportAgriScoreDisponible} />
+      )}
+
       {/* Retour (mobile only) */}
       <Link
         href="/parcelles"
@@ -286,6 +291,15 @@ export default function FicheParcelle({
                 Analyser le potentiel
                 <ArrowRight size={14} />
               </Link>
+              {a.demonstration && a.rapportAgriScoreDisponible && (
+                <Link
+                  href={`/parcelles/${a.slug}/rapport`}
+                  className="btn-secondary akal-focusable"
+                  style={{ display: "flex", alignItems: "center", gap: "8px", textDecoration: "none", whiteSpace: "nowrap" }}
+                >
+                  Voir le rapport AgriScore
+                </Link>
+              )}
             </div>
           </div>
 
@@ -313,7 +327,9 @@ export default function FicheParcelle({
             <h2 className="fiche-section-titre">Localisation</h2>
             <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: "16px", flexWrap: "wrap", marginBottom: "12px" }}>
               <p style={{ flex: 1, minWidth: "240px", margin: 0, fontSize: "13px", color: "var(--color-tertiaire)", lineHeight: 1.6 }}>
-                Emplacement approximatif : le contour exact est communiqué par le vendeur lors du contact.
+                {a.demonstration
+                  ? "Localisation fictive — parcelle de démonstration. Le point affiché ne correspond à aucun terrain réel."
+                  : "Emplacement approximatif : le contour exact est communiqué par le vendeur lors du contact."}
               </p>
               <Link
                 href={`/carte?region=${a.parcelle.regionCode}`}
@@ -355,7 +371,9 @@ export default function FicheParcelle({
                 d'origine. cf. lib/annonce-source.ts + backend
                 EnvoyerMessageSerializer.validate_annonce. */}
             <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-              {estSourceExterne(a.source) ? (
+              {a.demonstration ? (
+                <EncartDemonstration />
+              ) : estSourceExterne(a.source) ? (
                 <div
                   style={{
                     display: "flex",
@@ -541,7 +559,11 @@ export default function FicheParcelle({
             {formatPrixM2(a.prixM2)}
           </div>
         </div>
-        {estSourceExterne(a.source) ? (
+        {a.demonstration ? (
+          <span style={{ flex: 1, textAlign: "center", fontSize: "12px", color: "var(--color-terre-texte)", fontWeight: 600 }}>
+            Annonce fictive — démonstration
+          </span>
+        ) : estSourceExterne(a.source) ? (
           a.sourceUrl ? (
             <a
               href={a.sourceUrl}

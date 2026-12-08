@@ -28,6 +28,8 @@ from django.db.models import Q
 # qui l'utilise désormais comme défaut local pour voir les deux jeux à la
 # fois (l'échantillon scrapé ET les annonces réellement publiées) sans avoir
 # à re-basculer manuellement selon ce qu'on teste.
+SOURCE_DEMO = 'synthetic_demo'
+
 SOURCES_PAR_DATASET = {
     'simulated': ['interne'],
     'scraped': ['avito', 'mubawab'],
@@ -53,11 +55,19 @@ class AnnonceQuerySet(models.QuerySet):
         pas faire disparaître tout le catalogue public, juste retomber sur
         le comportement historique).
         """
-        sources = SOURCES_PAR_DATASET.get(
+        sources = list(SOURCES_PAR_DATASET.get(
             getattr(settings, 'AKAL_DATASET', 'simulated'),
             SOURCES_PAR_DATASET['simulated'],
-        )
+        ))
+        # Annonces de démonstration fictives : seulement si explicitement activées.
+        if getattr(settings, 'AKAL_DEMO_ACTIVE', False):
+            sources.append(SOURCE_DEMO)
         return self.filter(source__in=sources)
+
+    def reelles(self):
+        """Exclut les annonces de démonstration fictives (source ou parcelle
+        de démo) — à appliquer à TOUTE statistique, alerte ou notification."""
+        return self.exclude(source=SOURCE_DEMO).exclude(parcelle__is_demo=True)
 
     def with_relations(self):
         """
@@ -129,3 +139,6 @@ class AnnonceManager(models.Manager):
 
     def search(self, query):
         return self.get_queryset().search(query)
+
+    def reelles(self):
+        return self.get_queryset().reelles()

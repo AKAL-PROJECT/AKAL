@@ -57,6 +57,7 @@ function evaluatePixel(s) {
 
 class AgentNdviReel(Agent):
     dimension = "ndvi"
+    nature = "mesure satellite (réflectance Sentinel-2), indice dérivé : état actuel de la végétation"
     source = "Sentinel-2 L2A / Copernicus Data Space (Statistical API)"
     resolution_m = 10
     zone_tampon_m = 50

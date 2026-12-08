@@ -104,7 +104,12 @@ export default function CarteLeafletFiche({ parcelle }: { parcelle: Parcelle }) 
       >
         <span style={{ fontSize: "14px", flexShrink: 0 }}>&#128274;</span>
         <span>
-          {confidentielle ? (
+          {parcelle.demonstration ? (
+            <>
+              <strong style={{ color: "var(--color-texte)" }}>Localisation fictive — parcelle de démonstration</strong>
+              {" "}— ce point ne désigne aucun terrain réel.
+            </>
+          ) : confidentielle ? (
             <>
               <strong style={{ color: "var(--color-texte)" }}>Localisation approximative</strong>
               {" "}— le vendeur a choisi de masquer l&apos;emplacement exact&nbsp;; il pourra vous le communiquer après contact.

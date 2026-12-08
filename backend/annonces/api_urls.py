@@ -44,6 +44,7 @@ from .api_views import (
     ModerationQueueListAPIView,
     ModerationVendeurAPIView,
     PhotoDeleteAPIView,
+    RapportAgriScoreDemoAPIView,
     RechercheSauvegardeeDetailAPIView,
     RechercheSauvegardeeListCreateAPIView,
     SignalementCreateAPIView,
@@ -80,5 +81,6 @@ urlpatterns = [
     path('<uuid:pk>/vue/', EnregistrerVueAPIView.as_view(), name='vue'),
     path('<uuid:pk>/signalements/', SignalementCreateAPIView.as_view(), name='signalements'),
     path('<uuid:annonce_id>/photos/<uuid:photo_id>/', PhotoDeleteAPIView.as_view(), name='photo-delete'),
+    path('<slug:slug>/rapport-agriscore/', RapportAgriScoreDemoAPIView.as_view(), name='rapport-agriscore'),
     path('<slug:slug>/', AnnonceDetailAPIView.as_view(), name='detail'),
 ]

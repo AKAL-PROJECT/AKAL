@@ -140,4 +140,10 @@ export type Parcelle = {
   // pour tout visiteur non-propriétaire — cf. annonces/serializers.py.
   // Sert seulement à adapter le libellé de la carte fiche.
   locConfidentielle?: boolean;
+  // Annonce de démonstration fictive (source « synthetic_demo ») : données,
+  // vendeur, photos et position inventés. `epingle` : épinglée en tête du
+  // catalogue (temporaire). `rapportAgriScoreDisponible` : détail uniquement.
+  demonstration?: boolean;
+  epingle?: boolean;
+  rapportAgriScoreDisponible?: boolean;
 };

@@ -73,6 +73,10 @@ export type AnnonceListDTO = {
   // total cumulé des vues de la fiche. Absent du catalogue public.
   nb_vues?: number;
   motif_rejet?: string; // mes-annonces uniquement
+  // Démonstration fictive (2026-12-08) — optionnels : absents de la fixture contrat.
+  demonstration?: boolean;
+  localisation_fictive?: boolean;
+  epingle?: boolean;
 };
 
 export type PhotoDTO = {
@@ -103,6 +107,10 @@ export type AnnonceDetailDTO = {
   loc_confidentielle?: boolean;
   source?: SourceAnnonce; // optionnel : absent de la fixture contrat v1.2 figée
   source_url?: string | null; // renseigné pour une source externe (lien annonce d'origine)
+  demonstration?: boolean;
+  localisation_fictive?: boolean;
+  epingle?: boolean;
+  rapport_agriscore_disponible?: boolean;
   created_at: string;
   updated_at: string;
 };
@@ -175,6 +183,7 @@ export function mapAnnonceToParcelle(dto: AnnonceListDTO): Parcelle {
     source: dto.source,
     photoPrincipale: dto.photo_principale,
     photos: [],
+    ...(dto.demonstration ? { demonstration: true, epingle: !!dto.epingle } : {}),
   };
 }
 
@@ -240,5 +249,12 @@ export function mapAnnonceDetailToParcelle(dto: AnnonceDetailDTO): Parcelle {
     },
     whatsappDisponible: dto.whatsapp_disponible ?? false,
     locConfidentielle: dto.loc_confidentielle ?? false,
+    ...(dto.demonstration
+      ? {
+          demonstration: true,
+          epingle: !!dto.epingle,
+          rapportAgriScoreDisponible: !!dto.rapport_agriscore_disponible,
+        }
+      : {}),
   };
 }

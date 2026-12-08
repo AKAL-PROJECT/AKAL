@@ -221,3 +221,22 @@ describe("mapAnnonceToAnnonceProprietaire (dashboard — /mes-annonces/)", () =>
     expect(mapAnnonceToAnnonceProprietaire(ANNONCE_LISTE_DTO).nbVues).toBe(0);
   });
 });
+
+describe("annonces de démonstration (synthetic_demo)", () => {
+  it("liste : badge et épinglage exposés seulement pour une démo", () => {
+    const demo = mapAnnonceToParcelle({ ...ANNONCE_LISTE_DTO, source: "synthetic_demo", demonstration: true, epingle: true });
+    expect(demo.demonstration).toBe(true);
+    expect(demo.epingle).toBe(true);
+    const reelle = mapAnnonceToParcelle({ ...ANNONCE_LISTE_DTO, demonstration: false, epingle: false });
+    expect(reelle).not.toHaveProperty("demonstration");
+  });
+
+  it("détail : lien vers le rapport seulement pour une démo qui en a un", () => {
+    const demo = mapAnnonceDetailToParcelle({
+      ...ANNONCE_DETAIL_DTO, source: "synthetic_demo", demonstration: true, rapport_agriscore_disponible: true,
+    });
+    expect(demo.rapportAgriScoreDisponible).toBe(true);
+    const reelle = mapAnnonceDetailToParcelle({ ...ANNONCE_DETAIL_DTO, rapport_agriscore_disponible: false });
+    expect(reelle).not.toHaveProperty("rapportAgriScoreDisponible");
+  });
+});

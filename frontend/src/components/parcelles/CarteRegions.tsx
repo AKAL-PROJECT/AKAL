@@ -414,6 +414,11 @@ export function MarqueurParcelle({ parcelle: p }: { parcelle: Parcelle }) {
           <div style={{ fontSize: "12px", color: "#555", margin: "4px 0" }}>
             {p.parcelle.regionNom} · {p.parcelle.surface} ha
           </div>
+          {p.demonstration && (
+            <div style={{ fontSize: "11.5px", fontWeight: 600, color: "#AD4E1B", margin: "0 0 4px" }}>
+              Localisation fictive — démonstration
+            </div>
+          )}
           <div style={{ fontSize: "13px", fontWeight: 600, color: "#2D6A4F" }}>
             {formatMAD.format(p.prix)} MAD
           </div>
@@ -457,9 +462,9 @@ export function MarqueurParcellePrix({
 
   const icone = L.divIcon({
     className: "",
-    html: `<span style="box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:100%;height:100%;border-radius:999px;font:600 12px/1 'Manrope',system-ui,sans-serif;background:${fond};color:${texte};border:${bordure};box-shadow:${ombre};">${formatPrixCourt(p.prix)}</span>`,
-    iconSize: [78, 26],
-    iconAnchor: [39, 13],
+    html: `<span style="box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:100%;height:100%;border-radius:999px;font:600 12px/1 'Manrope',system-ui,sans-serif;background:${fond};color:${texte};border:${bordure};box-shadow:${ombre};">${p.demonstration ? "Démo · " : ""}${formatPrixCourt(p.prix)}</span>`,
+    iconSize: p.demonstration ? [112, 26] : [78, 26],
+    iconAnchor: p.demonstration ? [56, 13] : [39, 13],
   });
 
   return (
@@ -467,6 +472,7 @@ export function MarqueurParcellePrix({
       position={[p.parcelle.latitude, p.parcelle.longitude]}
       icon={icone}
       zIndexOffset={actif ? 1000 : 0}
+      title={p.demonstration ? "Localisation fictive — parcelle de démonstration" : undefined}
       eventHandlers={{ click: () => onSelect(p.id) }}
     />
   );

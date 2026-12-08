@@ -40,6 +40,8 @@ def notifier_recherches_correspondantes(annonce_id):
     # passer par le signal qui garantit déjà cette condition.
     if annonce.statut != Annonce.StatutAnnonce.EN_LIGNE:
         return
+    if annonce.is_demo or annonce.parcelle.is_demo:
+        return  # annonce de démonstration fictive : aucune alerte, aucun e-mail
 
     from messaging.models import Notification
 

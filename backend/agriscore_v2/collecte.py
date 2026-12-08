@@ -12,8 +12,8 @@ pipeline v1 (agriscore.agents) — aucune nouvelle API, aucun nouveau service :
     texture_sol         AgentSolIsda  (``type_sol``)     iSDAsoil, 30 m
                         puis AgentSolReel (secours)      SoilGrids 2.0, 250 m
     profondeur_sol_cm   AgentSolIsda                     iSDAsoil, 30 m
-    pluviometrie_mm     AgentClimatReel                  ERA5 / Open-Meteo
-    pente_pct           AgentTopoOpenMeteo               Copernicus GLO-90
+    pluviometrie_mm     AgentClimatChirps                CHIRPS v3, ≈ 5 km
+    pente_pct           AgentTopoCopernicus              Copernicus DEM GLO-30
     ==================  ===============================  ======================
 
 Quand deux sources fournissent le même facteur, la première de ``SOURCES``
@@ -48,7 +48,9 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
-from agriscore.agents import AgentClimatReel, AgentSolReel, AgentTopoOpenMeteo
+from agriscore.agents import AgentSolReel
+from agriscore.agents.climat_chirps import AgentClimatChirps
+from agriscore.agents.topo_copernicus import AgentTopoCopernicus
 from agriscore.agents.base import Agent
 from agriscore.agents.sol_isda import AgentSolIsda
 from agriscore.v2 import Observation, StatutPreuve
@@ -152,37 +154,38 @@ SOURCES: tuple[SourceAutomatique, ...] = (
         facteurs={PH: ('ph_eau', 'pH'), TEXTURE: ('type_sol', '')},
     ),
     SourceAutomatique(
-        code='era5',
-        libelle='ERA5 via Open-Meteo',
-        fournisseur='Copernicus / ECMWF, servi par Open-Meteo',
-        nature='Réanalyse climatique (reconstitution du climat passé par un modèle)',
-        resolution='maille ≈ 11 km',
-        periode='moyenne annuelle 1991–2020',
+        code='chirps',
+        libelle='CHIRPS v3 (Climate Hazards Center, UCSB)',
+        fournisseur='Climate Hazards Center — University of California, Santa Barbara',
+        nature='Pluie estimée par satellite et recalée sur des pluviomètres au sol',
+        resolution='maille de 0,05° (≈ 5 km)',
+        periode='moyenne annuelle 1991–2020 (au moins 25 années lues)',
         limites=(
-            "Valeur moyenne d'une maille de plusieurs kilomètres : les variations locales "
-            "(relief, vallée) ne sont pas captées."
+            "Valeur moyenne d'une maille d'environ 5 km : les variations locales "
+            "(relief, vallée) ne sont pas captées. Estimation, pas un relevé de pluviomètre."
         ),
         conditions=(
-            "API gratuite réservée à un usage non commercial (moins de 10 000 appels/jour) ; "
-            "un usage commercial requiert un abonnement Open-Meteo. Données CC BY 4.0."
+            "Gratuit, sans clé, domaine public / CC BY 4.0 (doi:10.15780/G2JQ0P). "
+            "Fichiers annuels publics lus à distance, sans API ; usage commercial permis."
         ),
         precision_max=PRECISION_COMMUNE,
         facteurs={PLUVIO: ('pluviometrie_mm', 'mm')},
     ),
     SourceAutomatique(
-        code='glo90',
-        libelle='Copernicus GLO-90 via Open-Meteo',
-        fournisseur='Copernicus (ESA), servi par Open-Meteo',
+        code='copdem30',
+        libelle='Copernicus DEM GLO-30',
+        fournisseur='Copernicus (ESA / Airbus), fichiers publics AWS Open Data',
         nature="Modèle numérique de terrain (altitude mesurée par satellite)",
-        resolution='maille de 90 m ; pente calculée sur 3 × 3 points',
+        resolution='maille de 30 m ; pente calculée sur ± 90 m',
         periode='relevé satellite 2011–2015',
         limites=(
             "Pente moyenne sur environ 180 m : les ruptures de pente à l'intérieur "
-            "de la parcelle ne sont pas visibles."
+            "de la parcelle ne sont pas visibles. Surface (bâtiments, arbres) et non sol nu."
         ),
         conditions=(
-            "API gratuite réservée à un usage non commercial ; usage commercial soumis à "
-            "abonnement Open-Meteo. Données Copernicus libres avec attribution."
+            "Gratuit, sans clé, licence Copernicus DEM (usage commercial autorisé avec "
+            "attribution « © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH "
+            "2014-2018 provided under COPERNICUS by the European Union and ESA »)."
         ),
         precision_max=PRECISION_PARCELLE,
         facteurs={PENTE: ('pente_pct', '%')},
@@ -193,8 +196,8 @@ SOURCES: tuple[SourceAutomatique, ...] = (
 AGENTS: dict[str, Callable[[], Agent]] = {
     'isdasoil': AgentSolIsda,
     'soilgrids': AgentSolReel,
-    'era5': AgentClimatReel,
-    'glo90': AgentTopoOpenMeteo,
+    'chirps': AgentClimatChirps,
+    'copdem30': AgentTopoCopernicus,
 }
 
 #: Facteurs pour lesquels AKAL ne dispose aujourd'hui d'AUCUNE source automatique.
@@ -213,15 +216,33 @@ class Collecte:
     precision: str = PRECISION_ABSENTE
 
 
+#: Précisions déclarées dans ``Parcelle.metadata['geoloc_precision']`` qui ne
+#: désignent AUCUNE position réelle : jamais de collecte (2026-12-08).
+PRECISIONS_FICTIVES = frozenset({'synthetic_demo'})
+
+
 def precision_localisation(parcelle) -> str:
+    """Précision de la position, au plus prudent.
+
+    Pas de précision déclarée (dépôt d'un vendeur, position saisie sur la
+    carte) ⇒ parcelle. Une précision déclarée INCONNUE (``fichier``,
+    ``demo:…``) n'est jamais traitée comme précise (correctif du
+    2026-12-08) : elle ramène à la région. Parcelle de démonstration ou
+    précision fictive ⇒ aucune position réelle.
+    """
+    if getattr(parcelle, 'is_demo', False):
+        return PRECISION_ABSENTE
     if parcelle.latitude is None or parcelle.longitude is None:
         return PRECISION_ABSENTE
     declaree = (parcelle.metadata or {}).get('geoloc_precision')
+    if declaree is None:
+        return PRECISION_PARCELLE
+    declaree = str(declaree)
+    if declaree in PRECISIONS_FICTIVES or declaree.startswith('demo'):
+        return PRECISION_ABSENTE
     if declaree == 'commune':
         return PRECISION_COMMUNE
-    if declaree == 'region':
-        return PRECISION_REGION
-    return PRECISION_PARCELLE
+    return PRECISION_REGION
 
 
 def _pipeline_actif() -> bool:
@@ -234,6 +255,12 @@ def collecter(parcelle, sources: Sequence[SourceAutomatique] = SOURCES) -> Colle
     """Observations ``estime`` tirées des sources automatiques, avec notes."""
     collecte = Collecte(precision=precision_localisation(parcelle))
 
+    if getattr(parcelle, 'is_demo', False):
+        collecte.notes.append(
+            "Parcelle de démonstration fictive : aucune collecte réelle n'est effectuée "
+            "sur ses coordonnées inventées."
+        )
+        return collecte
     if collecte.precision == PRECISION_ABSENTE:
         collecte.notes.append(
             "Collecte automatique impossible : la parcelle n'a pas de position connue."

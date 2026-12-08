@@ -407,6 +407,24 @@ def _appliquer_confidentialite_localisation(data, annonce, request):
 # Serializers principaux
 # ──────────────────────────────────────────────
 
+def _marquer_demonstration(data, instance):
+    """
+    Signale au front une annonce de démonstration (``source='synthetic_demo'``) :
+    badge « Démonstration », bandeau « Données fictives » et mention
+    « Localisation fictive » sur la carte. Les coordonnées d'une annonce de
+    démonstration sont inventées : elles ne désignent aucun terrain réel.
+    ``epingle`` reflète un épinglage encore actif (rang posé et échéance future).
+    """
+    demo = instance.source == Annonce.Source.SYNTHETIC_DEMO
+    data['demonstration'] = demo
+    data['localisation_fictive'] = demo
+    rang, fin = instance.epingle_rang, instance.epingle_jusqu_a
+    data['epingle'] = bool(rang is not None and fin is not None and fin > timezone.now())
+    if demo and 'whatsapp_disponible' in data:
+        data['whatsapp_disponible'] = False
+    return data
+
+
 class AnnonceListSerializer(serializers.ModelSerializer):
     """
     Serializer liste allégée pour le catalogue (§4.4).
@@ -443,7 +461,7 @@ class AnnonceListSerializer(serializers.ModelSerializer):
         # de la localisation » plus haut). Le catalogue/carte affiche alors
         # un point approximatif stable, jamais la position exacte.
         _appliquer_confidentialite_localisation(data, instance, self.context.get('request'))
-        return data
+        return _marquer_demonstration(data, instance)
 
     def get_photo_principale(self, obj):
         """
@@ -541,6 +559,11 @@ class AnnonceDetailSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         data = super().to_representation(instance)
         _appliquer_confidentialite_localisation(data, instance, self.context.get('request'))
+        _marquer_demonstration(data, instance)
+        # Lien vers le rapport A–E : annonces de démonstration seulement.
+        data['rapport_agriscore_disponible'] = (
+            data['demonstration'] and getattr(instance, 'rapport_agriscore', None) is not None
+        )
         return data
 
 

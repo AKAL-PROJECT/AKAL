@@ -49,6 +49,12 @@ class Agent(ABC):
     #: TTL du cache Redis de la collecte (s). ``None`` = pas de cache
     #: (agents simulés : instantanés et déterministes).
     cache_ttl_s: int | None = None
+    #: Sépare la clé de cache de deux agents d'une même dimension (cf.
+    #: ``_cache.cle_cache``). ``None`` : clé historique, inchangée.
+    cle_variante: str | None = None
+    #: Nature de la donnée, affichée avec la valeur (traçabilité, 2026-12-08) :
+    #: une estimation de modèle n'est jamais présentée comme une mesure.
+    nature: str | None = None
 
     def collecter(self, lat: float, lon: float) -> AgentResult:
         """(lat, lon) → ``AgentResult``. Ne lève que sur des coordonnées invalides.
@@ -63,7 +69,7 @@ class Agent(ABC):
                 f"(attendu : {', '.join(DIMENSIONS)})"
             )
 
-        cle = cle_cache(self.dimension, lat, lon) if self.cache_ttl_s else None
+        cle = cle_cache(self.dimension, lat, lon, self.cle_variante) if self.cache_ttl_s else None
         if cle is not None:
             en_cache = _cache_lire(cle)
             if isinstance(en_cache, AgentResult):
@@ -106,3 +112,4 @@ class AgentSimule(Agent):
     """Base des agents simulés : ``mode="simule"``, valeurs figées, zéro réseau."""
 
     mode = "simule"
+    nature = "valeur simulée (aucune donnée réelle)"

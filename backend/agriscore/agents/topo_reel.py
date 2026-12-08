@@ -50,6 +50,7 @@ class _GrilleMNT:
 
 class AgentTopoReel(Agent):
     dimension = "topo"
+    nature = "modèle numérique de surface, valeur dérivée"
     source = "Copernicus GLO-30 / OpenTopography"
     resolution_m = 30
     zone_tampon_m = 150

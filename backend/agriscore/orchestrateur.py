@@ -26,7 +26,12 @@ from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
-from agriscore.aggregation import POIDS_NOMINAUX, agreger_scores
+from agriscore.aggregation import (
+    DIMENSIONS_AGRONOMIQUES,
+    POIDS_NOMINAUX,
+    agreger_scores,
+    fourchette_score,
+)
 from agriscore.agent_result import AgentResult
 from agriscore.agents import AGENTS_DEFAUT, Agent, horodatage_iso, valider_coordonnees
 from agriscore.interpretation import TEXTURES, ProfilParcelle, suggerer_cultures
@@ -63,6 +68,16 @@ _AVERTISSEMENT_VIDE = (
     "Aucune dimension exploitable pour cette parcelle : score indisponible."
 )
 
+#: Version des sources et des sorties du pipeline : entre dans la clé du cache
+#: des passeports, pour qu'un passeport calculé avec les anciennes sources ne
+#: soit jamais resservi (2026-12-08 : iSDAsoil, CHIRPS, Copernicus DEM, OSM).
+PIPELINE_VERSION = "2026-12-08"
+
+_AVERTISSEMENT_PROVISOIRE = (
+    "Score provisoire : selon les données manquantes, il se situerait entre "
+    "{plancher:.0f} et {plafond:.0f}."
+)
+
 
 def generer_passeport(
     lat: float,
@@ -97,6 +112,13 @@ def generer_passeport(
     cultures = suggerer_cultures(_profil(resultats))
 
     return _assembler(agents, resultats, sous_scores, agregation, cultures)
+
+
+def _nature(agents, dimension: str) -> str | None:
+    for agent in agents:
+        if agent.dimension == dimension:
+            return getattr(agent, "nature", None)
+    return None
 
 
 def _collecter(agents: Sequence[Agent], lat: float, lon: float) -> list[AgentResult]:
@@ -160,6 +182,7 @@ def _assembler(agents, resultats, sous_scores, agregation, cultures) -> dict:
             "confiance": info["confiance"],
             "valeurs": resultat.valeurs,
             "source": resultat.source,
+            "nature": _nature(agents, resultat.dimension),
             "date_collecte": resultat.date_collecte,
             "resolution_m": resultat.resolution_m,
             "zone_tampon_m": resultat.zone_tampon_m,
@@ -180,6 +203,9 @@ def _assembler(agents, resultats, sous_scores, agregation, cultures) -> dict:
 
     indisponibles = [dim for dim in _SCORING if dimensions[dim]["statut"] != "ok"]
 
+    fourchette = fourchette_score(detail)
+    agronomique = fourchette_score(detail, DIMENSIONS_AGRONOMIQUES)
+
     avertissements = []
     if mode_global != "reel" and modes_ok:
         avertissements.append(_AVERTISSEMENT_SIMULE)
@@ -190,6 +216,7 @@ def _assembler(agents, resultats, sous_scores, agregation, cultures) -> dict:
             avertissements.append(_AVERTISSEMENT_PARTIEL.format(
                 dims=", ".join(_LIBELLE_DIMENSION[dim] for dim in indisponibles),
             ))
+            avertissements.append(_AVERTISSEMENT_PROVISOIRE.format(**fourchette))
 
     return {
         "genere_le": horodatage_iso(),
@@ -198,6 +225,19 @@ def _assembler(agents, resultats, sous_scores, agregation, cultures) -> dict:
         "fiabilite_globale": agregation["fiabilite_globale"],
         "dimensions": dimensions,
         "dimensions_indisponibles": indisponibles,
+        # Ajouts du 2026-12-08 (score_global inchangé) : fourchette réelle
+        # quand une dimension manque, et lecture séparée potentiel / état de
+        # la végétation / accès.
+        "score_provisoire": fourchette["partiel"] and agregation["score_global"] is not None,
+        "score_plancher": fourchette["plancher"],
+        "score_plafond": fourchette["plafond"],
+        "potentiel_agronomique": agronomique,
+        "lecture_dimensions": {
+            "potentiel_agronomique": list(DIMENSIONS_AGRONOMIQUES),
+            "etat_vegetation": ["ndvi"],
+            "accessibilite": ["acces"],
+        },
+        "pipeline_version": PIPELINE_VERSION,
         "cultures_suggerees": [reco.to_dict() for reco in cultures],
         "avertissement": " ".join(avertissements),
     }

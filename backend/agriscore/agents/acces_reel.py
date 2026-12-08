@@ -28,6 +28,7 @@ _CONFIANCE_NOMINALE = 0.75       # exact si OSM couvre la zone ; couverture rura
 
 class AgentAccesReel(Agent):
     dimension = "acces"
+    nature = "donnée cartographique contributive (OSM)"
     source = "OSRM nearest / OpenStreetMap"
     resolution_m = None            # réseau vectoriel, pas de maille
     zone_tampon_m = 0

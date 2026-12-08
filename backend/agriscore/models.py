@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 
 from django.core.exceptions import ValidationError
+from django.contrib.gis.db import models as gis_models
 from django.db import DatabaseError, models
 from django.db.models import F
 from django.utils import timezone
@@ -172,3 +173,37 @@ class StatistiquePasseport(models.Model):
             logger.warning(
                 "StatistiquePasseport illisible — consultation non comptée", exc_info=True
             )
+
+
+class RouteOSM(models.Model):
+    """Tronçon de route carrossable issu d'un extrait OpenStreetMap (ODbL).
+
+    Alimenté par ``manage.py importer_routes_osm`` (extrait Geofabrik du
+    Maroc) et lu par l'agent accès (``agents/acces_osm.py``) : la distance à
+    la route se calcule en local, sans serveur tiers (2026-12-08 — le serveur
+    de démonstration OSRM interdit l'usage commercial et intensif). Table de
+    référence remplacée en bloc à chaque import, jamais éditée à la main.
+    """
+
+    osm_id = models.BigIntegerField(db_index=True)
+    highway = models.CharField(max_length=32)
+    geom = gis_models.LineStringField(srid=4326, spatial_index=True)
+
+    class Meta:
+        verbose_name = 'Route OSM'
+        verbose_name_plural = 'Routes OSM'
+
+    def __str__(self) -> str:
+        return f"{self.highway} {self.osm_id}"
+
+
+class ImportRoutesOSM(models.Model):
+    """Trace d'un import de l'extrait OSM : date des données, nombre de tronçons."""
+
+    importe_le = models.DateTimeField(auto_now_add=True)
+    fichier = models.CharField(max_length=255)
+    date_donnees = models.CharField(max_length=64, blank=True, default='')
+    nb_troncons = models.PositiveIntegerField()
+
+    class Meta:
+        ordering = ['-importe_le']

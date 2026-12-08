@@ -62,6 +62,11 @@ export default function FicheContactFlottante({
         <div style={{ fontSize: "13px", color: "var(--color-tertiaire)", marginTop: "3px" }}>
           {p.parcelle.regionNom} · {p.parcelle.surface} ha
         </div>
+        {p.demonstration && (
+          <div style={{ fontSize: "12px", fontWeight: 600, color: "var(--color-terre-texte)", marginTop: "4px" }}>
+            Localisation fictive — parcelle de démonstration
+          </div>
+        )}
         <div
           style={{
             fontSize: "17px",
@@ -74,7 +79,20 @@ export default function FicheContactFlottante({
           {formatMAD.format(p.prix)} MAD
         </div>
 
-        {externe ? (
+        {p.demonstration ? (
+          <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid var(--color-fond-input)" }}>
+            <p style={{ margin: "0 0 8px", fontSize: "12px", lineHeight: 1.5, color: "var(--color-secondaire)" }}>
+              Annonce fictive créée pour la démonstration d&apos;AgriScore — aucun contact possible.
+            </p>
+            <Link
+              href={`/parcelles/${p.slug}`}
+              className="akal-focusable"
+              style={{ fontSize: "13px", fontWeight: 600, color: "var(--color-foret)", display: "inline-flex", alignItems: "center", gap: "4px" }}
+            >
+              Voir l&apos;annonce <ArrowRight size={13} />
+            </Link>
+          </div>
+        ) : externe ? (
           <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid var(--color-fond-input)" }}>
             <p style={{ margin: "0 0 8px", fontSize: "12px", lineHeight: 1.5, color: "var(--color-secondaire)" }}>
               Annonce importée depuis {libelleSource(p.source)} — le contact se fait sur la source d&apos;origine.

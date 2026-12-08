@@ -40,6 +40,7 @@ _CONFIANCE_NOMINALE = 0.85        # DEM public, plus grossier que GLO-30 (0.9)
 
 class AgentTopoOpenMeteo(Agent):
     dimension = "topo"
+    nature = "modèle numérique de surface, valeur dérivée"
     source = "Copernicus GLO-90 / Open-Meteo Elevation"
     resolution_m = 90
     zone_tampon_m = 90

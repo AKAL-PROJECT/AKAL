@@ -66,7 +66,7 @@ def tableau_de_bord(request):
     # — la tuile "Parcelles publiées" doit correspondre à la somme du
     # graphique par région, pas à un total différent qui ne s'additionnerait
     # jamais avec lui à l'écran.
-    parcelles_publiees = Annonce.objects.en_ligne().dataset_actif().count()
+    parcelles_publiees = Annonce.objects.en_ligne().dataset_actif().reelles().count()
     vues_totales = StatistiqueAnnonce.objects.aggregate(t=Sum('vues'))['t'] or 0
     favoris_total = Favori.objects.count()
     contacts_total = Conversation.objects.count()
@@ -95,7 +95,7 @@ def tableau_de_bord(request):
     # "que voit le public maintenant" (régions ci-dessus), plutôt "à quoi
     # ressemble l'activité de dépôt dans son ensemble".
     statuts_chart = _barres([
-        {'label': label, 'count': Annonce.objects.filter(statut=valeur).count()}
+        {'label': label, 'count': Annonce.objects.reelles().filter(statut=valeur).count()}
         for valeur, label in Annonce.StatutAnnonce.choices
     ])
 

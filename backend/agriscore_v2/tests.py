@@ -401,8 +401,8 @@ def _agents(appels=None, valeurs_isda=None, **pannes):
             'sol', VALEURS_ISDA if valeurs_isda is None else valeurs_isda, pannes.get('isdasoil', 'ok'), appels,
         ),
         'soilgrids': _faux_agent('sol', {'ph_eau': 7.2, 'type_sol': 'franc'}, pannes.get('soilgrids', 'ok'), appels),
-        'era5': _faux_agent('climat', {'pluviometrie_mm': 475.1}, pannes.get('era5', 'ok'), appels),
-        'glo90': _faux_agent('topo', {'pente_pct': 2.0, 'altitude_m': 99.0}, pannes.get('glo90', 'ok'), appels),
+        'chirps': _faux_agent('climat', {'pluviometrie_mm': 475.1}, pannes.get('chirps', 'ok'), appels),
+        'copdem30': _faux_agent('topo', {'pente_pct': 2.0, 'altitude_m': 99.0}, pannes.get('copdem30', 'ok'), appels),
     }
 
 
@@ -446,7 +446,7 @@ class CollecteAutomatiqueTests(APITestCase):
             },
         )
         self.assertEqual(donnees['ph_eau']['source'], 'iSDAsoil v1 (iSDA)')
-        self.assertEqual(donnees['pente_pct']['source'], 'Copernicus GLO-90 via Open-Meteo')
+        self.assertEqual(donnees['pente_pct']['source'], 'Copernicus DEM GLO-30')
         self.assertEqual(donnees['pluviometrie_mm']['date'], DATE_COLLECTE)
         # Écart-type publié par iSDAsoil → incertitude ; confiance d'agent ≠ marge inventée.
         self.assertEqual(donnees['ph_eau']['incertitude'], 0.5)
@@ -474,7 +474,7 @@ class CollecteAutomatiqueTests(APITestCase):
         corps = rep.json()
         donnees = corps['resultat']['donnees_utilisees']
         self.assertEqual(set(donnees), {'pluviometrie_mm'})
-        self.assertEqual(donnees['pluviometrie_mm']['source'], 'ERA5 via Open-Meteo — centre de la commune')
+        self.assertEqual(donnees['pluviometrie_mm']['source'], 'CHIRPS v3 (Climate Hazards Center, UCSB) — centre de la commune')
         self.assertEqual([a[0] for a in self.appels], ['climat'])
         self.assertTrue(any('SoilGrids' in n and 'trop imprécise' in n for n in corps['notes_entree']))
         self.assertTrue(any('centre de la commune' in n for n in corps['notes_entree']))
@@ -582,11 +582,11 @@ class CollecteAutomatiqueTests(APITestCase):
     def test_referentiel_decrit_les_sources_et_les_facteurs_sans_source(self):
         corps = self.client.get('/api/agriscore-v2/referentiel/').json()
         codes = {s['code']: s for s in corps['sources_automatiques']}
-        self.assertEqual(set(codes), {'isdasoil', 'soilgrids', 'era5', 'glo90'})
+        self.assertEqual(set(codes), {'isdasoil', 'soilgrids', 'chirps', 'copdem30'})
         self.assertEqual(codes['isdasoil']['facteurs'], ['ph_eau', 'profondeur_sol_cm', 'texture_sol'])
         self.assertEqual(codes['soilgrids']['facteurs'], ['ph_eau', 'texture_sol'])
         self.assertTrue(all(s['statut_attribue'] == 'estime' for s in codes.values()))
-        self.assertIn('non commercial', codes['era5']['conditions'])
+        self.assertTrue(all('non commercial' not in s['conditions'] for s in codes.values()))
         self.assertNotIn('profondeur_sol_cm', corps['facteurs_sans_source'])
         self.assertIn('salinite_ece_dsm', corps['facteurs_sans_source'])
 

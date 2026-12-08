@@ -30,11 +30,12 @@ TTL_MOYEN = 60 * 60 * 24 * 7      # 7 j  — accès (une route peut être créé
 TTL_COURT = 60 * 60 * 24          # 24 h — NDVI
 
 
-def cle_cache(dimension: str, lat: float, lon: float) -> str:
-    return (
-        f"agriscore:agent:{dimension}:"
-        f"{round(lat, PRECISION_COORD)}:{round(lon, PRECISION_COORD)}"
-    )
+def cle_cache(dimension: str, lat: float, lon: float, variante: str | None = None) -> str:
+    """Clé de cache d'une collecte. ``variante`` (nom de la source) sépare deux
+    agents d'une même dimension : sans elle, un résultat SoilGrids encore en
+    cache serait resservi après le passage à iSDAsoil (2026-12-08)."""
+    prefixe = f"agriscore:agent:{dimension}:" + (f"{variante}:" if variante else "")
+    return f"{prefixe}{round(lat, PRECISION_COORD)}:{round(lon, PRECISION_COORD)}"
 
 
 def lire(cle: str):

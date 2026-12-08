@@ -128,6 +128,8 @@ services:
       # scrapé (photos et textes tiers). Pour le voir ponctuellement :
       # AKAL_DATASET=all et SEED_SCRAPED_ON_START=1 dans le .env racine.
       AKAL_DATASET: ${AKAL_DATASET:-simulated}
+      # Annonces de démonstration fictives (preparer_demo_agriscore) : 1 pour les afficher.
+      AKAL_DEMO_ACTIVE: ${AKAL_DEMO_ACTIVE:-0}
       SEED_SCRAPED_ON_START: ${SEED_SCRAPED_ON_START:-0}
       # AgriScore v2 (expérimental, outil interne) : coupé par défaut comme
       # en prod. AGRISCORE_V2_ACTIF=1 dans le .env racine pour l'activer.

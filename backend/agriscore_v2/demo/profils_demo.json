@@ -1,0 +1,126 @@
+{
+  "version": "demo-2026-12-08.1",
+  "avertissement": "Données entièrement fictives — démonstration. Aucune de ces parcelles n'existe ; les positions, vendeurs, photos et mesures sont inventés pour illustrer AgriScore.",
+  "notes": [
+    "Valeurs reprises du cahier de démonstration du 2026-12-08 (tableau A/B/C).",
+    "Confiances v1 = confiances nominales des agents réels équivalents (iSDAsoil 0.6, CHIRPS 0.85, Sentinel-2 0.9, Copernicus GLO-30 0.9, OSM 0.75) : aucune nouvelle valeur.",
+    "Distance à la route : non fixée par le cahier, complément fictif cohérent avec chaque scénario.",
+    "Les données inconnues restent inconnues (statut 'inconnu') : elles ne sont jamais remplacées par une valeur favorable."
+  ],
+  "vendeur": {
+    "email": "vendeur.demonstration@akal-demo.invalid",
+    "prenom": "Vendeur",
+    "nom": "Démonstration AKAL"
+  },
+  "parcelles": [
+    {
+      "cle": "A",
+      "source_id": "demo-agriscore-A",
+      "slug": "demo-agriscore-a-sais-terre-profonde-avec-puits",
+      "scenario": "Parcelle favorable — plaine du Saïs",
+      "titre": "[Démo] Terre profonde avec puits — plaine du Saïs, 12 ha",
+      "description": "Parcelle de démonstration entièrement fictive. Terre franche et profonde sur un terrain presque plat de la plaine du Saïs, avec un puits déclaré par le vendeur fictif. Cette annonce sert uniquement à illustrer le fonctionnement d'AgriScore : elle ne correspond à aucun terrain réel et n'est pas à vendre.",
+      "prix_mad": 4200000,
+      "surface_ha": 12,
+      "statut_foncier": "melkia",
+      "acces_eau": "irriguee",
+      "topographie": "plat",
+      "acces_routier": "goudron",
+      "commune": {"nom": "Ain Taoujdate", "province": "El Hajeb"},
+      "couleur_photo": [86, 128, 62],
+      "v1": {
+        "sol": {"valeurs": {"ph_eau": 7.4, "type_sol": "franc"}, "confiance": 0.6},
+        "climat": {"valeurs": {"pluviometrie_mm": 550, "variabilite_cv_pct": 22}, "confiance": 0.85},
+        "ndvi": {"valeurs": {"ndvi_moyen": 0.62}, "confiance": 0.9},
+        "topo": {"valeurs": {"pente_pct": 2.0}, "confiance": 0.9},
+        "acces": {"valeurs": {"distance_route_m": 400}, "confiance": 0.75}
+      },
+      "v2": {
+        "profondeur_sol_cm": {"valeur": 150, "statut": "estime", "unite": "cm"},
+        "texture_sol": {"valeur": "franc", "statut": "estime"},
+        "pente_pct": {"valeur": 2.0, "statut": "estime", "unite": "%"},
+        "salinite_ece_dsm": {"valeur": 0.8, "statut": "estime", "unite": "dS/m"},
+        "pluviometrie_mm": {"valeur": 550, "statut": "estime", "unite": "mm"},
+        "ph_eau": {"valeur": 7.4, "statut": "estime", "unite": "pH"},
+        "irrigation_disponible": {"valeur": true, "statut": "declare"}
+      },
+      "complements": {
+        "eau": "Puits déclaré par le vendeur fictif ; débit et volume disponibles non renseignés.",
+        "variabilite_pluie_cv_pct": 22
+      }
+    },
+    {
+      "cle": "B",
+      "source_id": "demo-agriscore-B",
+      "slug": "demo-agriscore-b-chaouia-terre-argileuse-en-bour",
+      "scenario": "Parcelle limitée par l'eau — Chaouia",
+      "titre": "[Démo] Terre argileuse en bour — Chaouia, 25 ha",
+      "description": "Parcelle de démonstration entièrement fictive. Grande parcelle argileuse cultivée en bour (sans irrigation) dans la Chaouia, avec une pluie faible et irrégulière d'une année sur l'autre. Cette annonce sert uniquement à illustrer le fonctionnement d'AgriScore : elle ne correspond à aucun terrain réel et n'est pas à vendre.",
+      "prix_mad": 3000000,
+      "surface_ha": 25,
+      "statut_foncier": "melkia",
+      "acces_eau": "bour",
+      "topographie": "plat",
+      "acces_routier": "piste",
+      "commune": {"nom": "Sidi El Aidi", "province": "Settat"},
+      "couleur_photo": [150, 120, 72],
+      "v1": {
+        "sol": {"valeurs": {"ph_eau": 7.9, "type_sol": "argileux"}, "confiance": 0.6},
+        "climat": {"valeurs": {"pluviometrie_mm": 340, "variabilite_cv_pct": 35}, "confiance": 0.85},
+        "ndvi": {"valeurs": {"ndvi_moyen": 0.45}, "confiance": 0.9},
+        "topo": {"valeurs": {"pente_pct": 3.0}, "confiance": 0.9},
+        "acces": {"valeurs": {"distance_route_m": 1500}, "confiance": 0.75}
+      },
+      "v2": {
+        "profondeur_sol_cm": {"valeur": 90, "statut": "estime", "unite": "cm"},
+        "texture_sol": {"valeur": "argileux", "statut": "estime"},
+        "pente_pct": {"valeur": 3.0, "statut": "estime", "unite": "%"},
+        "salinite_ece_dsm": {"valeur": 1.5, "statut": "estime", "unite": "dS/m"},
+        "pluviometrie_mm": {"valeur": 340, "statut": "estime", "unite": "mm"},
+        "ph_eau": {"valeur": 7.9, "statut": "estime", "unite": "pH"},
+        "irrigation_disponible": {"valeur": false, "statut": "declare"}
+      },
+      "complements": {
+        "eau": "Bour : aucune source d'eau déclarée.",
+        "variabilite_pluie_cv_pct": 35
+      }
+    },
+    {
+      "cle": "C",
+      "source_id": "demo-agriscore-C",
+      "slug": "demo-agriscore-c-pre-rif-coteau-caillouteux",
+      "scenario": "Parcelle contrainte par le sol et la pente — Pré-Rif",
+      "titre": "[Démo] Coteau caillouteux — Pré-Rif, 6 ha",
+      "description": "Parcelle de démonstration entièrement fictive. Coteau en pente marquée du Pré-Rif, au sol mince et caillouteux, sans source d'eau. Cette annonce sert uniquement à illustrer le fonctionnement d'AgriScore : elle ne correspond à aucun terrain réel et n'est pas à vendre.",
+      "prix_mad": 360000,
+      "surface_ha": 6,
+      "statut_foncier": "melkia",
+      "acces_eau": "bour",
+      "topographie": "pentu",
+      "acces_routier": "difficile",
+      "commune": {"nom": "Zoumi", "province": "Ouezzane"},
+      "couleur_photo": [120, 112, 96],
+      "v1": {
+        "sol": {"valeurs": {"ph_eau": 8.3, "type_sol": "caillouteux"}, "confiance": 0.6},
+        "climat": {"valeurs": {"pluviometrie_mm": 480}, "confiance": 0.85},
+        "ndvi": {"valeurs": {"ndvi_moyen": 0.30}, "confiance": 0.9},
+        "topo": {"valeurs": {"pente_pct": 18.0}, "confiance": 0.9},
+        "acces": {"valeurs": {"distance_route_m": 3500}, "confiance": 0.75}
+      },
+      "v2": {
+        "profondeur_sol_cm": {"valeur": 35, "statut": "estime", "unite": "cm"},
+        "texture_sol": {"valeur": null, "statut": "inconnu"},
+        "pente_pct": {"valeur": 18.0, "statut": "estime", "unite": "%"},
+        "salinite_ece_dsm": {"valeur": null, "statut": "inconnu"},
+        "pluviometrie_mm": {"valeur": 480, "statut": "estime", "unite": "mm"},
+        "ph_eau": {"valeur": 8.3, "statut": "estime", "unite": "pH"},
+        "irrigation_disponible": {"valeur": false, "statut": "declare"}
+      },
+      "complements": {
+        "eau": "Aucune source d'eau déclarée.",
+        "variabilite_pluie_cv_pct": null,
+        "texture": "Sol décrit comme « caillouteux » : c'est une charge en cailloux, pas une classe de texture. Le moteur ne connaît que franc / limoneux / argileux / sableux ; la texture de la terre fine reste donc inconnue plutôt que d'être devinée. La charge en cailloux n'est pas un critère du moteur : elle est signalée dans le diagnostic, sans modifier les classes."
+      }
+    }
+  ]
+}
