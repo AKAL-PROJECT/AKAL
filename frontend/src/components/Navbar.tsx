@@ -439,7 +439,7 @@ export default function Navbar({
                   role="menuitem"
                   style={{ display: "flex", alignItems: "center", gap: "12px", padding: "12px 14px", fontSize: "15px", fontWeight: 500, color: "var(--color-texte)", textDecoration: "none", borderRadius: "var(--radius-sm)" }}
                 >
-                  <Leaf size={18} strokeWidth={1.7} style={{ color: "var(--color-foret)" }} /> AgriScore v2
+                  <Leaf size={18} strokeWidth={1.7} style={{ color: "var(--color-foret)" }} /> Compatibilité des cultures
                 </Link>
               )}
               <Link

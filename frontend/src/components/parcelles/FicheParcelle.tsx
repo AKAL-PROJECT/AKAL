@@ -20,7 +20,7 @@ import { useComparateur } from "@/hooks/useComparateur";
 import { COMPARATEUR_MAX } from "./comparateurStorage";
 import { formatMAD, formatPrixM2 } from "@/lib/format";
 import { estSourceExterne, libelleSource } from "@/lib/annonce-source";
-import { BandeauDemonstration, EncartDemonstration } from "./DemonstrationFiche";
+import { EncartDemonstration } from "./DemonstrationFiche";
 import { signalerVueFiche } from "@/lib/vue-beacon";
 import {
   MapPin,
@@ -168,10 +168,6 @@ export default function FicheParcelle({
         <span style={{ color: "var(--color-texte)" }}>{a.titre}</span>
       </nav>
 
-      {a.demonstration && (
-        <BandeauDemonstration slug={a.slug} rapportDisponible={!!a.rapportAgriScoreDisponible} />
-      )}
-
       {/* Retour (mobile only) */}
       <Link
         href="/parcelles"
@@ -283,27 +279,24 @@ export default function FicheParcelle({
                   accesEau={a.parcelle.accesEau}
                 />
               </div>
+              {/* Annonce de démonstration : le score, puis UN bouton qui
+                  produit le rapport complet (score, diagnostic, cultures). */}
               <Link
-                href={`/parcelles/${a.slug}/passeport`}
+                href={
+                  a.demonstration && a.rapportAgriScoreDisponible
+                    ? `/parcelles/${a.slug}/rapport`
+                    : `/parcelles/${a.slug}/passeport`
+                }
                 className="btn-primary akal-focusable"
                 style={{ display: "flex", alignItems: "center", gap: "8px", textDecoration: "none", whiteSpace: "nowrap" }}
               >
-                Analyser le potentiel
+                {a.demonstration && a.rapportAgriScoreDisponible ? "Générer le rapport AgriScore" : "Analyser le potentiel"}
                 <ArrowRight size={14} />
               </Link>
-              {a.demonstration && a.rapportAgriScoreDisponible && (
-                <Link
-                  href={`/parcelles/${a.slug}/rapport`}
-                  className="btn-secondary akal-focusable"
-                  style={{ display: "flex", alignItems: "center", gap: "8px", textDecoration: "none", whiteSpace: "nowrap" }}
-                >
-                  Voir le rapport AgriScore
-                </Link>
-              )}
             </div>
           </div>
 
-          {apercuV2 && <ApercuV2Fiche apercu={apercuV2} />}
+          {apercuV2 && !a.demonstration && <ApercuV2Fiche apercu={apercuV2} />}
 
           <BlocCaracteristiques parcelle={a} />
 

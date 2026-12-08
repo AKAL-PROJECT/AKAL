@@ -38,7 +38,7 @@ export function ApercuV2Fiche({ apercu }: { apercu: ApercuV2 }) {
     >
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <h2 id="apercu-v2-titre" style={{ fontSize: 14, fontWeight: 600, color: "var(--color-nuit)", margin: 0 }}>
-          AgriScore v2
+          Compatibilité des cultures
         </h2>
         <span
           style={{
@@ -52,7 +52,7 @@ export function ApercuV2Fiche({ apercu }: { apercu: ApercuV2 }) {
 
       {evaluations.length === 0 ? (
         <p style={{ margin: 0, fontSize: 13, color: "var(--color-secondaire)" }}>
-          Aucune évaluation v2 pour cette parcelle.
+          Aucune évaluation des cultures pour cette parcelle.
         </p>
       ) : (
         <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 8 }}>
@@ -91,7 +91,7 @@ export function ApercuV2Fiche({ apercu }: { apercu: ApercuV2 }) {
           fontSize: 14, fontWeight: 600, color: "var(--color-foret)", textDecoration: "none",
         }}
       >
-        {evaluations.length === 0 ? "Évaluer en v2" : "Ouvrir l'évaluation v2"}
+        {evaluations.length === 0 ? "Évaluer les cultures" : "Ouvrir l'évaluation des cultures"}
         <ArrowRight size={14} />
       </Link>
     </section>

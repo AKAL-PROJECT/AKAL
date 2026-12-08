@@ -4,7 +4,7 @@ import { getCurrentUser } from "@/lib/auth-api";
 import { getHistoriqueV2, getReferentielV2, getSuggestionsV2 } from "@/lib/agriscore-v2-api";
 import { AgriScoreV2Screen } from "@/components/agriscore-v2/AgriScoreV2Screen";
 
-export const metadata: Metadata = { title: "Évaluation AgriScore v2 (expérimental) • AKAL" };
+export const metadata: Metadata = { title: "Compatibilité des cultures (expérimental) • AKAL" };
 
 export default async function EvaluationParcelleV2Page({ params }: { params: Promise<{ parcelleId: string }> }) {
   const { parcelleId } = await params;

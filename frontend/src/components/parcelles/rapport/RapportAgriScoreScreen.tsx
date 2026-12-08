@@ -378,8 +378,7 @@ export default function RapportAgriScoreScreen({ rapport }: { rapport: RapportAg
 
       <footer style={{ fontSize: "11.5px", color: "var(--color-tertiaire)", lineHeight: 1.6, wordBreak: "break-all" }}>
         Version {rapport.version_rapport} · empreinte du rapport {rapport.empreinte_contenu.slice(0, 16)}… · empreinte des
-        observations {rapport.empreinte_observations.slice(0, 16)}… · moteur {String(rapport.provenance.moteur_v2 ?? "")} ·
-        profils {String(rapport.provenance.profils_cultures ?? "")} · aucune collecte externe.
+        observations {rapport.empreinte_observations.slice(0, 16)}… · profils de cultures {String(rapport.provenance.profils_cultures ?? "")} · aucune collecte externe.
       </footer>
     </div>
   );
