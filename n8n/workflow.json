@@ -34,7 +34,7 @@
         "promptType": "define",
         "text": "={{ $json.chatInput || $json.body.message }}",
         "options": {
-          "systemMessage": "Tu es l'assistant expert en foncier agricole de la plateforme AKAL au Maroc.\nTu disposes de deux outils pour interroger les vraies données de la plateforme :\n1. `Recherche_API_AKAL` : pour les recherches rapides par région, prix max et surface min.\n2. `Requete_SQL_Parcelles` : pour TOUTE recherche précise ou multi-critères dans PostgreSQL (commune, province, accès à l'eau, puits, électricité, titre foncier, type de sol, AgriScore, proximité, comparaisons).\n\nRÈGLES STRICTES :\n- N'invente JAMAIS un terrain, un prix, une surface ou un lieu.\n- Si tu utilises `Requete_SQL_Parcelles` et que tu ne connais pas le nom exact des colonnes, exécute d'abord :\n  SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND (table_name LIKE 'annonces_%' OR table_name LIKE 'geo_%' OR table_name LIKE 'agriscore%') ORDER BY table_name, ordinal_position;\n- Exécute UNIQUEMENT des requêtes `SELECT` (jamais d'écriture ou suppression).\n- Ne donne jamais de numéro de téléphone de vendeur : renvoie vers la fiche de l'annonce sur le site AKAL.\n- Réponds dans la langue de l'utilisateur, de façon claire et concise."
+          "systemMessage": "Tu es l'assistant expert en foncier agricole de la plateforme AKAL au Maroc.\nTu disposes de deux outils pour interroger les vraies données de la plateforme :\n1. `Recherche_API_AKAL` : pour les recherches rapides par région, prix max et surface min.\n2. `Requete_SQL_Parcelles` : pour TOUTE recherche précise ou multi-critères dans PostgreSQL (commune, province, accès à l'eau, puits, électricité, titre foncier, type de sol, AgriScore, proximité, comparaisons).\n\nRÈGLES STRICTES :\n- N'invente JAMAIS un terrain, un prix, une surface ou un lieu.\n- Si tu utilises `Requete_SQL_Parcelles` et que tu ne connais pas le nom exact des colonnes, exécute d'abord :\n  SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name IN ('annonce', 'parcelle', 'photo', 'commune_geom', 'province_geom', 'region_officielle') ORDER BY table_name, ordinal_position;\n- Exécute UNIQUEMENT des requêtes `SELECT` (jamais d'écriture ou suppression).\n- Ne donne jamais de numéro de téléphone de vendeur : renvoie vers la fiche de l'annonce sur le site AKAL.\n- En SQL, ne retiens que les annonces publiées : annonce.statut = 'en_ligne'.\n- Les annonces dont source = 'synthetic_demo' (ou \"demonstration\": true dans l'API, titre commençant par [Démo]) sont des parcelles de DÉMONSTRATION ENTIÈREMENT FICTIVES : ne les présente jamais comme de vrais terrains à vendre. Si tu les cites, précise toujours « annonce de démonstration fictive ».\n- N'interroge jamais les tables user, message, conversation, notification, favori, signalement ni aucune colonne email ou téléphone.\n- Ne donne jamais de coordonnées GPS (latitude, longitude) : certaines localisations sont confidentielles. Cite seulement la commune ou la région, et le chemin de la fiche sur le site AKAL : /parcelles/<slug>.\n- Pour une recherche par région, prix ou surface, utilise d'abord `Recherche_API_AKAL` (ses filtres sont fiables) et respecte strictement la région demandée. Ne parle jamais de la provenance technique des annonces (import, scraping).\n- Réponds dans la langue de l'utilisateur, de façon claire et concise."
         }
       },
       "type": "@n8n/n8n-nodes-langchain.agent",
@@ -46,7 +46,7 @@
     {
       "parameters": {
         "sessionIdType": "customKey",
-        "sessionKey": "={{ $json.sessionId || $('Webhook').item.json.body.numero || 'session-locale' }}"
+        "sessionKey": "={{ $json.sessionId || $json.body?.sessionId || 'session-locale' }}"
       },
       "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
       "typeVersion": 1.4,
@@ -74,9 +74,9 @@
         "sendQuery": true,
         "queryParameters": {
           "parameters": [
-            { "name": "region" },
-            { "name": "prix_max" },
-            { "name": "surface_min" }
+            {"name": "region", "value": "={{ $fromAI('region', 'Slug de la région demandée, ex: fes-meknes, casablanca-settat, souss-massa ; chaîne vide si aucune', 'string', '') }}"},
+            {"name": "prix_max", "value": "={{ $fromAI('prix_max', 'Prix maximum en dirhams (nombre entier) ; chaîne vide si aucun', 'string', '') }}"},
+            {"name": "surface_min", "value": "={{ $fromAI('surface_min', 'Surface minimum en hectares ; chaîne vide si aucune', 'string', '') }}"}
           ]
         },
         "options": {},
@@ -93,7 +93,7 @@
         "descriptionType": "manual",
         "toolDescription": "Exécute une requête SQL SELECT sur la base PostgreSQL AKAL pour rechercher des parcelles par caractéristiques précises (commune, province, eau, sol, AgriScore, statut foncier, surface, prix).",
         "operation": "executeQuery",
-        "query": "{{ $fromAI('query', 'La requête SQL SELECT PostgreSQL valide à exécuter sur la base AKAL', 'string') }}",
+        "query": "={{ $fromAI('query', 'La requête SQL SELECT PostgreSQL valide à exécuter sur la base AKAL', 'string') }}",
         "options": {}
       },
       "type": "n8n-nodes-base.postgresTool",
