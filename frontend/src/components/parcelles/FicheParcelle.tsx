@@ -6,6 +6,7 @@ import Link from "next/link";
 import type { Parcelle } from "@/types/parcelle";
 import BadgeStatut from "./BadgeStatut";
 import AgriScoreResume from "./passeport/AgriScoreResume";
+import { ApercuV2Fiche, type ApercuV2 } from "@/components/agriscore-v2/ApercuV2Fiche";
 import CarrouselPhotos from "./CarrouselPhotos";
 import BlocCaracteristiques from "./BlocCaracteristiques";
 import BoutonWhatsapp from "./BoutonWhatsapp";
@@ -59,10 +60,13 @@ export default function FicheParcelle({
   parcelle: a,
   estConnecte = false,
   estProprietaire = false,
+  apercuV2 = null,
 }: {
   parcelle: Parcelle;
   estConnecte?: boolean;
   estProprietaire?: boolean;
+  /** AgriScore v2 (expérimental) — seulement pour les comptes habilités. */
+  apercuV2?: ApercuV2 | null;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -284,6 +288,8 @@ export default function FicheParcelle({
               </Link>
             </div>
           </div>
+
+          {apercuV2 && <ApercuV2Fiche apercu={apercuV2} />}
 
           <BlocCaracteristiques parcelle={a} />
 

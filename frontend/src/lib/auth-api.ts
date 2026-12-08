@@ -39,6 +39,9 @@ export type User = {
   // garder /moderation (page.tsx) ; l'API REST reste la vraie barrière.
   peut_moderer: boolean;
   peut_suspendre_comptes?: boolean;
+  // Outil interne AgriScore v2 (expérimental) : flag AGRISCORE_V2_ACTIF levé
+  // ET permission agriscore_v2.view — lien du menu + garde de /agriscore-v2.
+  peut_agriscore_v2?: boolean;
 };
 
 export type SignupInput = {

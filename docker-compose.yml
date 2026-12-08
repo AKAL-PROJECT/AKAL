@@ -138,6 +138,9 @@ services:
       # AKAL_DATASET=all et SEED_SCRAPED_ON_START=1 dans le .env racine.
       AKAL_DATASET: ${AKAL_DATASET:-simulated}
       SEED_SCRAPED_ON_START: ${SEED_SCRAPED_ON_START:-0}
+      # AgriScore v2 (expérimental, outil interne) : coupé par défaut comme
+      # en prod. AGRISCORE_V2_ACTIF=1 dans le .env racine pour l'activer.
+      AGRISCORE_V2_ACTIF: ${AGRISCORE_V2_ACTIF:-0}
       # Secret partagé avec le service frontend : seul un appel porteur de ce
       # secret peut transmettre l'IP du visiteur (akal/middleware.py).
       AKAL_PROXY_SECRET: ${AKAL_PROXY_SECRET:-dev-compose-proxy-secret}
@@ -146,6 +149,8 @@ services:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       CDSE_CLIENT_ID: ${CDSE_CLIENT_ID:-}
       CDSE_CLIENT_SECRET: ${CDSE_CLIENT_SECRET:-}
+      # Sol iSDAsoil : URL publique ou dossier local (cf. .env.example).
+      AGRISCORE_ISDASOIL_RACINE: ${AGRISCORE_ISDASOIL_RACINE:-}
       SENTRY_DSN: ${SENTRY_DSN:-}
     command: ["python", "manage.py", "runserver", "0.0.0.0:8000"]
     ports:

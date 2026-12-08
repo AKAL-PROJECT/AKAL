@@ -5,6 +5,9 @@ import { getParcelleBySlug } from "@/data/parcelles";
 import { formatMAD } from "@/lib/format";
 import { getCurrentUser } from "@/lib/auth-api";
 import FicheParcelle from "@/components/parcelles/FicheParcelle";
+import type { ApercuV2 } from "@/components/agriscore-v2/ApercuV2Fiche";
+import { getHistoriqueV2, getReferentielV2 } from "@/lib/agriscore-v2-api";
+import { dernieresParCulture } from "@/lib/agriscore-v2-presentation";
 
 // Glissement directionnel de la fiche entière : "nav-forward" quand on
 // arrive depuis une carte du catalogue (CardParcelle.tsx), "nav-back" au
@@ -95,9 +98,26 @@ export default async function FichePage({
   // Le propriétaire regardant sa propre fiche n'est pas compté comme une vue
   // (le beacon de FicheParcelle est court-circuité, cf. lib/vue-beacon.ts).
   const estProprietaire = !!utilisateur && utilisateur.id === parcelle.proprietaire?.id;
+  const apercuV2 = utilisateur?.peut_agriscore_v2 ? await chargerApercuV2(parcelle.parcelle.id) : null;
   return (
     <ViewTransition enter={TRANSITION_DIRECTIONNELLE} exit={TRANSITION_DIRECTIONNELLE} default="none">
-      <FicheParcelle parcelle={parcelle} estConnecte={!!utilisateur} estProprietaire={estProprietaire} />
+      <FicheParcelle parcelle={parcelle} estConnecte={!!utilisateur} estProprietaire={estProprietaire} apercuV2={apercuV2} />
     </ViewTransition>
   );
+}
+
+// AgriScore v2 (expérimental, outil interne) : appelé seulement pour un compte
+// habilité. Toute erreur (flag coupé → 404, permission retirée → 403, API
+// indisponible) masque simplement le bloc : la fiche ne casse jamais pour ça.
+async function chargerApercuV2(parcelleId: string): Promise<ApercuV2 | null> {
+  const [historique, referentiel] = await Promise.all([
+    getHistoriqueV2(parcelleId).catch(() => null),
+    getReferentielV2().catch(() => null),
+  ]);
+  if (!historique) return null;
+  return {
+    parcelleId,
+    evaluations: dernieresParCulture(historique.evaluations),
+    nomsCultures: Object.fromEntries((referentiel?.cultures ?? []).map((c) => [c.code, c.nom])),
+  };
 }

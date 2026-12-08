@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Heart, MessageSquare, Menu, Shield, User as UserIcon, X } from "@/components/icons/Icons";
+import { Heart, Leaf, MessageSquare, Menu, Shield, User as UserIcon, X } from "@/components/icons/Icons";
 import LogoutForm from "@/components/LogoutForm";
 import type { User } from "@/lib/auth-api";
 
@@ -429,6 +429,17 @@ export default function Navbar({
                       {annoncesARevoir > 9 ? "9+" : annoncesARevoir}
                     </span>
                   )}
+                </Link>
+              )}
+              {/* AgriScore v2 (expérimental) — outil interne, même logique
+                  que Modération : affiché seulement si peut_agriscore_v2. */}
+              {utilisateur.peut_agriscore_v2 && (
+                <Link
+                  href="/agriscore-v2"
+                  role="menuitem"
+                  style={{ display: "flex", alignItems: "center", gap: "12px", padding: "12px 14px", fontSize: "15px", fontWeight: 500, color: "var(--color-texte)", textDecoration: "none", borderRadius: "var(--radius-sm)" }}
+                >
+                  <Leaf size={18} strokeWidth={1.7} style={{ color: "var(--color-foret)" }} /> AgriScore v2
                 </Link>
               )}
               <Link
