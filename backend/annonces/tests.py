@@ -1904,6 +1904,7 @@ class TransitionsStatutTests(AnnoncesTestBase):
 
 import json
 import tempfile
+from pathlib import Path
 from decimal import Decimal
 from unittest.mock import Mock, patch
 
@@ -2264,10 +2265,9 @@ class ImportPhotosEtPublicationTests(ImportScrapedDataTestBase):
         return reponse
 
     @patch('annonces.management.commands.import_scraped_data.requests.get')
-    def test_annonce_complete_geolocalisee_avec_photo_est_publiee(self, mock_get):
-        """Reproduit exactement le chemin can_publish() réel (jamais
-        contourné) : geoloc + photo + prix positif => brouillon -> en_ligne
-        via la même méthode que l'API, pas une copie de la règle."""
+    def test_annonce_eligible_avec_photo_reste_en_brouillon(self, mock_get):
+        """Même si can_publish() répond True, l'importeur ne publie pas
+        l'annonce et ne renseigne pas date_publication."""
         mock_get.side_effect = self._reponse_image_factice
 
         chemin = _fichier_json_temporaire([_entree(
@@ -2275,11 +2275,16 @@ class ImportPhotosEtPublicationTests(ImportScrapedDataTestBase):
             url='https://www.avito.ma/fr/meknes_ville/terrains_et_fermes/x_701.htm',
             images=['https://content.avito.ma/classifieds/images/1?t=images'],
         )])
-        call_command('import_scraped_data', source='avito', file=chemin)
+        with patch(
+            'annonces.management.commands.import_scraped_data.Annonce.can_publish',
+            return_value=(True, []),
+        ) as mock_can_publish:
+            call_command('import_scraped_data', source='avito', file=chemin)
 
         annonce = Annonce.objects.get(source_id='701')
-        self.assertEqual(annonce.statut, Annonce.StatutAnnonce.EN_LIGNE)
-        self.assertIsNotNone(annonce.date_publication)
+        mock_can_publish.assert_not_called()
+        self.assertEqual(annonce.statut, Annonce.StatutAnnonce.BROUILLON)
+        self.assertIsNone(annonce.date_publication)
         self.assertEqual(annonce.photos.count(), 1)
 
     # Mocker requests.get() seul ne suffit pas à simuler un "réseau
@@ -3781,3 +3786,302 @@ class NettoyerBaseDemoTests(APITestCase):
         call_command('nettoyer_base_demo', dry_run=True)
         self.assertTrue(Annonce.objects.filter(pk=self.annonce_test.pk).exists())
         self.assertTrue(Parcelle.objects.filter(pk=self.orpheline.pk).exists())
+
+
+# ══════════════════════════════════════════════════════════════
+# IMPORT — JEU NETTOYÉ (liste, sources mélangées, 2026-12-08)
+# ══════════════════════════════════════════════════════════════
+
+def _entree_nettoyee(ref='avito-901', source='avito', prix_dh=350000, surface_m2=5000,
+                     titre='Terrain agricole à vendre', **kwargs):
+    data = {
+        'ref_externe': ref, 'source': source,
+        'url_source': f'https://www.{source}.ma/fr/autre_secteur/x-{ref}.htm',
+        'titre': titre, 'description': 'Description de test.', 'type_bien': 'terrain_agricole',
+        'prix_dh': prix_dh, 'prix_note': None, 'surface_m2': surface_m2,
+        'titre_foncier': True, 'images': [], 'latitude': 31.0, 'longitude': -8.0,
+        'region': 'Marrakech-Safi', 'lieu_detecte': None,
+        'localisation_precision': "lieu cité dans l'annonce",
+        'date_publication': '2026-11-15', 'date_scraping': '2026-12-08T10:00:00',
+    }
+    data.update(kwargs)
+    return data
+
+
+class ImportFormatNettoyeTests(ImportScrapedDataTestBase):
+    def importer_nettoye(self, entrees, source='all'):
+        fd = tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False, encoding='utf-8')
+        json.dump(entrees, fd)
+        fd.close()
+        call_command('import_scraped_data', source=source, file=fd.name, skip_images=True)
+
+    def test_sources_melangees_et_source_id_numerique(self):
+        self.importer_nettoye([
+            _entree_nettoyee(ref='avito-901', source='avito'),
+            _entree_nettoyee(ref='mubawab-902', source='mubawab'),
+        ])
+        self.assertTrue(Annonce.objects.filter(source='avito', source_id='901').exists())
+        self.assertTrue(Annonce.objects.filter(source='mubawab', source_id='902').exists())
+
+    def test_annonce_deja_importee_au_format_brut_sautee(self):
+        self.importer([_entree(id_annonce='903')])
+        self.importer_nettoye([_entree_nettoyee(ref='avito-903')])
+        self.assertEqual(Annonce.objects.filter(source='avito', source_id='903').count(), 1)
+
+    def test_coordonnees_du_fichier_ignorees(self):
+        self.importer_nettoye([_entree_nettoyee(
+            ref='avito-904', localisation_precision='aléatoire (aucun indice)',
+            lieu_detecte='zone agricole aléatoire',
+        )])
+        parcelle = Annonce.objects.get(source_id='904').parcelle
+        self.assertIsNone(parcelle.latitude)
+        self.assertIsNone(parcelle.longitude)
+        self.assertIsNone(parcelle.geom)
+        self.assertIsNone(parcelle.commune_geom)
+
+    def test_lieu_detecte_sert_au_geocodage_par_commune(self):
+        self.importer_nettoye([_entree_nettoyee(ref='avito-905', lieu_detecte='Meknès Ville')])
+        self.assertEqual(Annonce.objects.get(source_id='905').parcelle.commune_geom, self.commune_geom)
+
+    def test_prix_corrige_rejete(self):
+        self.importer_nettoye([_entree_nettoyee(
+            ref='avito-906', prix_note='corrigé (÷10, prix initial incohérent)',
+        )])
+        self.assertFalse(Annonce.objects.filter(source_id='906').exists())
+
+    def test_prix_corrige_par_cent_rejete(self):
+        self.importer_nettoye([_entree_nettoyee(
+            ref='avito-907', prix_note='correction automatique du prix ÷100',
+        )])
+        self.assertFalse(Annonce.objects.filter(source_id='907').exists())
+
+    def test_prix_calcule_depuis_un_prix_unitaire_explicite_accepte(self):
+        self.importer_nettoye([
+            _entree_nettoyee(
+                ref='avito-908', prix_note='calculé depuis 70 DH/m² explicite',
+            ),
+            _entree_nettoyee(
+                ref='avito-909', prix_note='calculé depuis 700000 DH/hectare explicite',
+            ),
+        ])
+        self.assertTrue(Annonce.objects.filter(source='avito', source_id='908').exists())
+        self.assertTrue(Annonce.objects.filter(source='avito', source_id='909').exists())
+
+    def test_dry_run_sur_417_entrees_n_ecrit_rien_et_affiche_le_bilan(self):
+        bot_existant = User.objects.create_user(
+            email='dry-run-existing@akal.ma', password='x', nom='Existant', prenom='Test',
+        )
+        parcelle_existante = Parcelle.objects.create(
+            surface_ha=Decimal('0.50'), metadata={'marqueur_dry_run': 'inchangé'},
+        )
+        annonce_existante = Annonce.objects.create(
+            parcelle=parcelle_existante, proprietaire=bot_existant,
+            titre='Annonce préexistante', description='Doit rester inchangée.',
+            prix_mad=Decimal('350000.00'), source='avito', source_id='doublon-dry-run',
+            statut=Annonce.StatutAnnonce.BROUILLON,
+        )
+
+        entrees = []
+        for i in range(417):
+            source = 'avito' if i % 2 == 0 else 'mubawab'
+            entrees.append(_entree_nettoyee(
+                ref=f'{source}-{i:03d}', source=source,
+            ))
+        entrees[0] = _entree_nettoyee(ref='avito-doublon-dry-run')
+        entrees[1] = _entree_nettoyee(
+            ref='mubawab-prix-corrige', source='mubawab',
+            prix_note='correction automatique du prix ÷10',
+        )
+        entrees[2] = _entree_nettoyee(
+            ref='avito-coordonnees-aleatoires',
+            localisation_precision='aléatoire (aucun indice)',
+            lieu_detecte='position aléatoire',
+        )
+        entrees[3] = _entree_nettoyee(
+            ref='mubawab-avec-photo', source='mubawab',
+            images=['https://example.invalid/photo.jpg'],
+        )
+
+        fd = tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False, encoding='utf-8')
+        json.dump(entrees, fd)
+        fd.close()
+        chemin = fd.name
+        sortie = io.StringIO()
+        comptes_avant = (
+            User.objects.count(), Annonce.objects.count(),
+            Parcelle.objects.count(), Photo.objects.count(),
+        )
+        annonce_avant = (
+            annonce_existante.titre, annonce_existante.description,
+            annonce_existante.prix_mad, annonce_existante.statut,
+            annonce_existante.date_publication, parcelle_existante.surface_ha,
+            parcelle_existante.metadata.copy(),
+        )
+
+        with (
+            patch('annonces.management.commands.import_scraped_data.User.objects.get_or_create') as get_or_create,
+            patch('annonces.management.commands.import_scraped_data.Parcelle.objects.create') as creer_parcelle,
+            patch('annonces.management.commands.import_scraped_data.Annonce.objects.create') as creer_annonce,
+            patch('annonces.management.commands.import_scraped_data.Photo.objects.create') as creer_photo,
+            patch('annonces.management.commands.import_scraped_data.requests.get') as telecharger_photo,
+        ):
+            call_command(
+                'import_scraped_data', source='all', file=chemin,
+                dry_run=True, stdout=sortie,
+            )
+
+        get_or_create.assert_not_called()
+        creer_parcelle.assert_not_called()
+        creer_annonce.assert_not_called()
+        creer_photo.assert_not_called()
+        telecharger_photo.assert_not_called()
+        self.assertEqual(
+            (
+                User.objects.count(), Annonce.objects.count(),
+                Parcelle.objects.count(), Photo.objects.count(),
+            ),
+            comptes_avant,
+        )
+        annonce_existante.refresh_from_db()
+        parcelle_existante.refresh_from_db()
+        self.assertEqual(
+            (
+                annonce_existante.titre, annonce_existante.description,
+                annonce_existante.prix_mad, annonce_existante.statut,
+                annonce_existante.date_publication, parcelle_existante.surface_ha,
+                parcelle_existante.metadata,
+            ),
+            annonce_avant,
+        )
+
+        bilan = sortie.getvalue()
+        self.assertIn('SIMULATION À BLANC — aucune écriture en base', bilan)
+        self.assertIn('417 annonces analysées', bilan)
+        self.assertIn('415 importables', bilan)
+        self.assertIn('1 rejetées', bilan)
+        self.assertIn('1 prix corrigés rejetés', bilan)
+        self.assertIn('1 annonces avec coordonnées aléatoires ignorées', bilan)
+        self.assertIn('415 resteraient en brouillon', bilan)
+        self.assertIn('1 déjà présentes', bilan)
+        self.assertIn('Aucune annonce n’a été importée', bilan)
+
+
+# ══════════════════════════════════════════════════════════════
+# RATTRAPAGE DES PHOTOS DES ANNONCES SCRAPÉES (2026-12-08)
+# ══════════════════════════════════════════════════════════════
+
+@override_settings(STORAGES={
+    'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},
+    'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+})
+class CompleterPhotosScrapeesTests(ImportScrapedDataTestBase):
+    def setUp(self):
+        super().setUp()
+        # Commune reconnue via le segment d'URL Avito => géolocalisée, prix et
+        # surface valides : seule la photo manque pour être publiable.
+        url = 'https://www.avito.ma/fr/meknes_ville/terrains_et_fermes/x.htm'
+        self.importer([
+            _entree(id_annonce='701', url=url, images=['https://content.avito.ma/a', 'https://content.avito.ma/b']),
+            _entree(id_annonce='702', url=url, images=['https://content.avito.ma/c']),
+        ])
+        self.sans_photo = Annonce.objects.get(source_id='701')
+        self.avec_photo = Annonce.objects.get(source_id='702')
+        Photo.objects.create(annonce=self.avec_photo, ordre=0, image=image_jpeg())
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def test_exporter_liste_seulement_les_annonces_sans_photo(self):
+        source = self.tmp / 'import.json'
+        source.write_text(json.dumps({'annonces': [
+            _entree(id_annonce='701', images=['https://content.avito.ma/a', 'https://content.avito.ma/b']),
+            _entree(id_annonce='702', images=['https://content.avito.ma/c']),
+        ]}), encoding='utf-8')
+        sortie = self.tmp / 'manquantes.json'
+
+        call_command('completer_photos_scrapees', exporter=str(sortie), file=str(source))
+
+        self.assertEqual(json.loads(sortie.read_text(encoding='utf-8')), [{
+            'source': 'avito', 'source_id': '701',
+            'images': ['https://content.avito.ma/a', 'https://content.avito.ma/b'],
+        }])
+
+    def test_rattacher_valide_les_images_et_publie(self):
+        rep = self.tmp / 'avito' / '701'
+        rep.mkdir(parents=True)
+        (rep / '01.jpg').write_bytes(image_jpeg().read())
+        (rep / '02.jpg').write_bytes(b'<html>challenge Cloudflare</html>')
+        (self.tmp / 'avito' / '702').mkdir()
+        (self.tmp / 'avito' / '702' / '01.jpg').write_bytes(image_jpeg().read())
+
+        call_command('completer_photos_scrapees', dossier=str(self.tmp))
+
+        self.sans_photo.refresh_from_db()
+        self.assertEqual(self.sans_photo.photos.count(), 1)  # le faux JPEG est rejeté
+        self.assertEqual(self.sans_photo.statut, Annonce.StatutAnnonce.EN_LIGNE)
+        self.assertEqual(self.avec_photo.photos.count(), 1)  # déjà complète : jamais touchée
+
+    def test_relance_sans_doublon(self):
+        rep = self.tmp / 'avito' / '701'
+        rep.mkdir(parents=True)
+        (rep / '01.jpg').write_bytes(image_jpeg().read())
+
+        call_command('completer_photos_scrapees', dossier=str(self.tmp), sans_publier=True)
+        call_command('completer_photos_scrapees', dossier=str(self.tmp), sans_publier=True)
+
+        self.assertEqual(self.sans_photo.photos.count(), 1)
+
+
+# ══════════════════════════════════════════════════════════════
+# COMPLÉMENT DÉMO — DONNÉES INVENTÉES (2026-12-08)
+# ══════════════════════════════════════════════════════════════
+
+class CompleterAnnoncesDemoTests(ImportScrapedDataTestBase):
+    def lancer(self, entrees, **options):
+        fd = tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False, encoding='utf-8')
+        json.dump(entrees, fd)
+        fd.close()
+        call_command('completer_annonces_demo', file=fd.name, **options)
+
+    def _entree(self, ref, **kwargs):
+        # Point aléatoire à l'intérieur de la commune de test (Meknès Ville).
+        return _entree_nettoyee(ref=ref, latitude=33.5, longitude=-5.5,
+                                localisation_precision='aléatoire (aucun indice)', **kwargs)
+
+    def test_cree_les_annonces_rejetees_en_inventant_prix_et_surface(self):
+        valides = [self._entree(f'avito-8{i:02d}', prix_dh=100000 * (i + 1), surface_m2=10000) for i in range(4)]
+        self.lancer(valides + [self._entree('avito-899', prix_dh=None, surface_m2=None)])
+
+        annonce = Annonce.objects.get(source_id='899')
+        self.assertGreater(annonce.prix_mad, 0)
+        self.assertEqual(sorted(annonce.parcelle.metadata['demo_invente']), ['localisation', 'prix', 'surface'])
+        self.assertTrue(annonce.parcelle.is_geolocated())
+        self.assertEqual(annonce.parcelle.commune_geom, self.commune_geom)
+
+    def test_prix_corrige_garde(self):
+        self.lancer([self._entree('avito-898', prix_dh=50000, surface_m2=10000,
+                                  prix_note='corrigé (÷10, prix initial incohérent)')])
+        annonce = Annonce.objects.get(source_id='898')
+        self.assertEqual(annonce.prix_mad, Decimal('50000.00'))
+        self.assertNotIn('prix', annonce.parcelle.metadata['demo_invente'])
+
+    def test_localise_une_annonce_existante_puis_annule(self):
+        self.importer([_entree(id_annonce='897')])  # importée sans localisation
+        self.lancer([self._entree('avito-897')])
+        parcelle = Annonce.objects.get(source_id='897').parcelle
+        self.assertTrue(parcelle.is_geolocated())
+
+        call_command('completer_annonces_demo', annuler=True)
+
+        parcelle.refresh_from_db()
+        self.assertFalse(parcelle.is_geolocated())
+        self.assertIsNone(parcelle.latitude)
+        self.assertTrue(Annonce.objects.filter(source_id='897').exists())  # vraie annonce gardée
+
+    def test_annuler_supprime_les_annonces_creees(self):
+        self.lancer([self._entree('avito-896', prix_dh=None)])
+        call_command('completer_annonces_demo', annuler=True)
+        self.assertFalse(Annonce.objects.filter(source_id='896').exists())
+
+    @override_settings(SETTINGS_MODULE='akal.settings.prod')
+    def test_refuse_en_production(self):
+        with self.assertRaises(CommandError):
+            self.lancer([self._entree('avito-895')])

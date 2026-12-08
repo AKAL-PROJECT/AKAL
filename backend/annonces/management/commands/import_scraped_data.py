@@ -3,9 +3,9 @@ Management command : import_scraped_data
 
 Importe les annonces scrapées Avito/Mubawab (JSON, cf. annonces/data/scraped/)
 dans le modèle AKAL — jamais présentées comme des annonces déposées par un
-utilisateur authentifié (propriétaire = compte bot dédié par source),
-jamais publiées automatiquement sans passer par les mêmes garde-fous que le
-dépôt d'annonce réel (Annonce.can_publish(), transitions.py).
+utilisateur authentifié (propriétaire = compte bot dédié par source).
+Toute annonce importée reste en brouillon et sa date_publication reste NULL ;
+cette commande ne tente jamais de la publier.
 
 Idempotent : chaque annonce importée est identifiée par (source, source_id)
 — une seconde exécution ne recrée jamais une annonce déjà importée (cf.
@@ -14,29 +14,31 @@ contrainte unique annonce_unique_source_id, migration 0008).
 N'invente jamais de donnée absente :
     - prix/surface manquants ou nuls => entrée rejetée (comptée, jamais
       remplacée par une valeur arbitraire) ;
+    - prix_note indiquant une correction automatique par division par 10 ou
+      100 => entrée rejetée ; un prix calculé normalement à partir d'un prix
+      explicite au m² ou à l'hectare reste admissible, tout comme les formats
+      bruts qui ne fournissent pas prix_note ;
     - qualité du terrain (statut foncier précis, accès eau, topographie,
       accès routier) : aucun signal fiable dans les sources scrapées =>
       laissé NULL (Parcelle, nullable depuis la migration 0008) ;
-    - géolocalisation, deux précisions selon ce qu'on peut réellement
+    - géolocalisation, selon ce qu'on peut réellement
       identifier dans les données de la source (jamais de géocodage réseau,
-      jamais de coordonnée sans ancrage textuel — décision produit du
-      2026-08-18, cf. docs/plans) :
+      jamais de coordonnée aléatoire) :
         * COMMUNE (précis) : nom de localité — extrait de l'URL Avito, ou
           trouvé tel quel dans le titre/la description (les deux sources) —
           correspondant exactement (normalisé, à limites de mots) à une
           commune du référentiel officiel (CommuneGeom). Centroïde de la
-          commune. `Parcelle.commune_geom` renseigné : ces annonces sont
-          géolocalisées au même titre qu'un dépôt réel (is_geolocated()),
-          donc potentiellement publiables si le reste de can_publish() est
-          satisfait — comme avant.
+          commune et `Parcelle.commune_geom` renseigné ;
         * RÉGION (approximatif) : à défaut de commune reconnue, nom de
           région trouvé tel quel dans le titre/la description. Centroïde de
           la région — nettement moins précis qu'une vraie parcelle, jamais
           présenté comme tel. `Parcelle.commune_geom` volontairement laissé
-          NULL : is_geolocated() reste donc False et can_publish() continue
-          de bloquer ces annonces (toujours en brouillon) — seul le pin sur
-          la carte du catalogue les utilise (cf. CarteParcelles.tsx), jamais
-          la fiche annonce ni l'éligibilité à la publication.
+          NULL. La position régionale peut être affichée sur la carte du
+          catalogue, mais ne représente pas la position exacte de la parcelle ;
+        * COORDONNÉES MARQUÉES « aléatoire » : jamais utilisées, ni pour
+          déterminer une commune ni pour renseigner latitude, longitude ou
+          geom. L'annonce est conservée ; une localisation fiable trouvée
+          indépendamment dans le texte peut toutefois être utilisée ;
       Aucune commune ni région identifiable dans le texte => aucune
       coordonnée, comme avant (pas de pin sur la carte).
 
@@ -57,6 +59,31 @@ Usage:
     python manage.py import_scraped_data --source avito --file /chemin/vers/export.json
     python manage.py import_scraped_data --source all --max-photos 5
     python manage.py import_scraped_data --source all --skip-images
+    python manage.py import_scraped_data --source all --file annonces_akal_import.json
+    python manage.py import_scraped_data --source all --file annonces_akal_import.json --dry-run
+
+``--dry-run`` lit les mêmes entrées, vérifie les doublons, applique les mêmes
+validations et résout les lieux sans créer ni modifier d'objet en base. Les
+photos ne sont pas téléchargées pendant la simulation. Le bilan distingue les
+annonces analysées, importables et rejetées ; aucune annonce simulée n'est
+présentée comme importée.
+
+Deux formats d'entrée acceptés, détectés automatiquement :
+    - export brut du scraper : {"annonces": [{"id_annonce", "url", ...}]},
+      un fichier par source (--file exige alors --source avito|mubawab) ;
+    - jeu nettoyé/dédoublonné (2026-12-08) : liste [{"ref_externe":
+      "avito-123", "source", "url_source", ...}], les deux sources mélangées
+      dans un même fichier (--source all accepté avec --file). Chaque entrée
+      est ramenée au format brut (cf. _depuis_format_nettoye) : source_id =
+      id numérique de la source, identique à celui des imports d'août, donc
+      les annonces déjà importées sont sautées (idempotence inchangée).
+      Géolocalisation : un lieu reconnu dans le texte et le référentiel
+      officiel est prioritaire. Les coordonnées du fichier ne sont utilisables
+      qu'en dernier recours si elles ne sont pas marquées « aléatoire » ; un
+      point aléatoire n'est jamais utilisé pour déterminer une commune ou une
+      commune_geom. Les prix dont prix_note signale une correction automatique
+      par ÷10 ou ÷100 sont rejetés ; les autres notes sont conservées dans
+      metadata.prix_note_source.
 """
 
 import json
@@ -73,7 +100,6 @@ from django.contrib.gis.geos import Point
 from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
-from django.utils import timezone
 
 from accounts.models import User
 from annonces.api_views import MAX_PHOTO_OCTETS
@@ -165,11 +191,72 @@ def _index_pour_recherche_texte(objets, nom_attribut):
     )
 
 
+PRECISION_SANS_ANCRAGE = 'aléatoire'
+
+
+def _precision_aleatoire(precision) -> bool:
+    """Reconnaît une précision de localisation explicitement aléatoire."""
+    precision_normalisee = _normaliser(str(precision or ''))
+    return _normaliser(PRECISION_SANS_ANCRAGE) in precision_normalisee
+
+
+def _prix_note_correction_automatique(note) -> bool:
+    """Vrai si la note identifie une correction automatique par ÷10 ou ÷100.
+
+    Une simple mention de calcul à partir d'un prix explicite au m² ou à
+    l'hectare ne suffit pas à rejeter l'annonce.
+    """
+    if not isinstance(note, str) or not note.strip():
+        return False
+    note_normalisee = _normaliser(note)
+    correction = re.search(
+        r'\b(?:corrig\w*|correction|ajust\w*|automatiqu\w*)\b', note_normalisee,
+    )
+    division = (
+        re.search(r'(?:÷|/)\s*(?:10|100)\b', note)
+        or re.search(r'\bdivis(?:e|ion)\s+par\s+(?:10|100)\b', note_normalisee)
+    )
+    return correction is not None and division is not None
+
+
+def _est_format_nettoye(data) -> bool:
+    return isinstance(data, list)
+
+
+def _depuis_format_nettoye(entree: dict) -> dict:
+    """Ramène une entrée du jeu nettoyé (liste, cf. docstring du module) au
+    format brut attendu par _importer_entree. Ne reprend jamais latitude/
+    longitude du fichier qu'en dernier recours (cf. docstring)."""
+    source_id = (entree.get('ref_externe') or '').split('-', 1)[-1]
+    prix_dh = entree.get('prix_dh')
+    precision_aleatoire = _precision_aleatoire(entree.get('localisation_precision'))
+    # `lieu_detecte` est un nom de lieu lu dans l'annonce, sauf quand le
+    # pipeline n'a rien trouvé et a tiré un point au hasard.
+    lieu = None if precision_aleatoire else entree.get('lieu_detecte')
+    return {
+        'id_annonce': source_id,
+        'url': entree.get('url_source'),
+        'titre': entree.get('titre'),
+        'description': entree.get('description'),
+        'prix_dh': prix_dh,
+        'surface_m2': entree.get('surface_m2'),
+        'categorie': entree.get('type_bien'),
+        'titre_foncier': entree.get('titre_foncier'),
+        'images': entree.get('images') or [],
+        'date_scraping': entree.get('date_scraping'),
+        '_lieu_detecte': lieu,
+        '_prix_note': entree.get('prix_note'),
+        '_date_publication_source': entree.get('date_publication'),
+        '_latitude': entree.get('latitude'),
+        '_longitude': entree.get('longitude'),
+        '_point_aleatoire': precision_aleatoire,
+    }
+
+
 class Command(BaseCommand):
     help = (
         "Importe les annonces scrapées Avito/Mubawab (JSON) — idempotent, "
-        "n'invente jamais de donnée absente, ne publie que ce qui satisfait "
-        "réellement Annonce.can_publish()."
+        "n'invente jamais de donnée absente et laisse toutes les annonces en brouillon."
     )
 
     def add_arguments(self, parser):
@@ -179,7 +266,7 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             '--file', default=None,
-            help="Chemin JSON explicite (remplace le fichier par défaut ; incompatible avec --source all).",
+            help="Chemin JSON explicite (export brut par source ou liste nettoyée pour --source all).",
         )
         parser.add_argument(
             '--max-photos', type=int, default=3,
@@ -190,8 +277,12 @@ class Command(BaseCommand):
             help="N'essaie jamais de télécharger d'image (import plus rapide, annonces sans photo).",
         )
         parser.add_argument(
+            '--dry-run', action='store_true',
+            help="Simule validations et géolocalisation sans aucune écriture en base ni téléchargement de photos.",
+        )
+        parser.add_argument(
             '--force', action='store_true',
-            help="Requis pour lancer cette commande sous akal.settings.prod (garde-fou go-live).",
+            help="Requis pour un import réel sous akal.settings.prod ; inutile avec --dry-run.",
         )
 
     def handle(self, *args, **options):
@@ -202,15 +293,28 @@ class Command(BaseCommand):
         # façon jamais visible publiquement tant que AKAL_DATASET reste
         # 'simulated' (défaut, cf. dataset_actif()) — cette vérification est
         # une seconde ligne de défense explicite, pas la seule.
-        if settings.SETTINGS_MODULE == 'akal.settings.prod' and not options['force']:
+        if (
+            settings.SETTINGS_MODULE == 'akal.settings.prod'
+            and not options['force']
+            and not options['dry_run']
+        ):
             raise CommandError(
                 "Cette commande importe des données de test (Avito/Mubawab) — jamais destinée à la "
                 "production. Relancez avec --force si c'est réellement intentionnel."
             )
 
         source_arg = options['source']
-        if options['file'] and source_arg == 'all':
-            raise CommandError("--file requiert --source avito ou --source mubawab (pas 'all').")
+        self._donnees_fichier = None
+        if options['file']:
+            chemin = Path(options['file'])
+            if not chemin.exists():
+                raise CommandError(f"Fichier introuvable : {chemin}")
+            with open(chemin, encoding='utf-8') as f:
+                self._donnees_fichier = json.load(f)
+            if source_arg == 'all' and not _est_format_nettoye(self._donnees_fichier):
+                raise CommandError(
+                    "--file avec un export brut requiert --source avito ou --source mubawab (pas 'all')."
+                )
 
         sources = ['avito', 'mubawab'] if source_arg == 'all' else [source_arg]
 
@@ -251,44 +355,85 @@ class Command(BaseCommand):
             if self._playwright_ctx:
                 self._playwright_ctx.stop()
 
-        self.stdout.write(self.style.MIGRATE_HEADING('\n== Bilan global ==\n'))
-        for b in bilan_global:
+        if options['dry_run']:
+            total = {
+                cle: sum(b[cle] for b in bilan_global)
+                for cle in (
+                    'lues', 'importables', 'rejetees', 'prix_corriges_rejetes',
+                    'coordonnees_aleatoires_ignorees', 'resteraient_brouillon',
+                    'deja_importees',
+                )
+            }
+            self.stdout.write('\n== SIMULATION À BLANC — aucune écriture en base ==')
+            for b in bilan_global:
+                self.stdout.write(
+                    f"{b['source']}: {b['lues']} analysées, {b['importables']} importables, "
+                    f"{b['rejetees']} rejetées, {b['prix_corriges_rejetes']} prix corrigés rejetés, "
+                    f"{b['coordonnees_aleatoires_ignorees']} annonces avec coordonnées aléatoires ignorées, "
+                    f"{b['resteraient_brouillon']} resteraient en brouillon, "
+                    f"{b['deja_importees']} déjà présentes."
+                )
             self.stdout.write(
-                f"{b['source']:>8} | lues: {b['lues']:>4} | importees: {b['importees']:>4} | "
-                f"deja_importees: {b['deja_importees']:>4} | rejetees: {b['rejetees']:>4} | "
-                f"publiees: {b['publiees']:>4} | geolocalisees: {b['geolocalisees']:>4} | "
-                f"geolocalisees_approx: {b['geolocalisees_approx']:>4} | "
-                f"photos_ok: {b['photos_ok']:>4} | photos_echec: {b['photos_echec']:>4}"
+                f"TOTAL : {total['lues']} annonces analysées ; {total['importables']} importables ; "
+                f"{total['rejetees']} rejetées ; {total['prix_corriges_rejetes']} prix corrigés rejetés ; "
+                f"{total['coordonnees_aleatoires_ignorees']} annonces avec coordonnées aléatoires ignorées ; "
+                f"{total['resteraient_brouillon']} resteraient en brouillon ; "
+                f"{total['deja_importees']} déjà présentes."
             )
-            if b['raisons_rejet']:
+            self.stdout.write('Aucune annonce n’a été importée ; aucun fichier photo téléchargé.')
+            for b in bilan_global:
                 for raison, n in b['raisons_rejet'].items():
-                    self.stdout.write(f"           rejet [{raison}]: {n}")
+                    self.stdout.write(f"Rejet {b['source']} [{raison}] : {n}")
+        else:
+            self.stdout.write(self.style.MIGRATE_HEADING('\n== Bilan global ==\n'))
+            for b in bilan_global:
+                self.stdout.write(
+                    f"{b['source']:>8} | lues: {b['lues']:>4} | importees: {b['importees']:>4} | "
+                    f"deja_importees: {b['deja_importees']:>4} | rejetees: {b['rejetees']:>4} | "
+                    f"publiees: {b['publiees']:>4} | geolocalisees: {b['geolocalisees']:>4} | "
+                    f"geolocalisees_approx: {b['geolocalisees_approx']:>4} | "
+                    f"photos_ok: {b['photos_ok']:>4} | photos_echec: {b['photos_echec']:>4}"
+                )
+                if b['raisons_rejet']:
+                    for raison, n in b['raisons_rejet'].items():
+                        self.stdout.write(f"           rejet [{raison}]: {n}")
 
     # ──────────────────────────────────────────────
 
     def _importer_source(self, source, fichier, options):
-        self.stdout.write(self.style.MIGRATE_HEADING(f'\n== Import {source} ({fichier.name}) ==\n'))
+        libelle = 'Simulation' if options['dry_run'] else 'Import'
+        self.stdout.write(self.style.MIGRATE_HEADING(f'\n== {libelle} {source} ({fichier.name}) ==\n'))
 
         if not fichier.exists():
             raise CommandError(f"Fichier introuvable : {fichier}")
 
-        with open(fichier, encoding='utf-8') as f:
-            data = json.load(f)
-        entrees = data.get('annonces', [])
+        if self._donnees_fichier is not None:
+            data = self._donnees_fichier
+        else:
+            with open(fichier, encoding='utf-8') as f:
+                data = json.load(f)
+        if _est_format_nettoye(data):
+            entrees = [_depuis_format_nettoye(e) for e in data if e.get('source') == source]
+        else:
+            entrees = data.get('annonces', [])
 
-        bot, _ = User.objects.get_or_create(
-            email=BOT_USERS[source]['email'],
-            defaults={
-                'nom': BOT_USERS[source]['nom'],
-                'prenom': BOT_USERS[source]['prenom'],
-                'role': 'VENDEUR',
-                'is_verified': True,
-            },
-        )
+        bot = None
+        if not options['dry_run']:
+            bot, _ = User.objects.get_or_create(
+                email=BOT_USERS[source]['email'],
+                defaults={
+                    'nom': BOT_USERS[source]['nom'],
+                    'prenom': BOT_USERS[source]['prenom'],
+                    'role': 'VENDEUR',
+                    'is_verified': True,
+                },
+            )
 
         bilan = {
             'source': source, 'lues': len(entrees), 'importees': 0,
             'deja_importees': 0, 'rejetees': 0, 'publiees': 0,
+            'importables': 0, 'prix_corriges_rejetes': 0,
+            'coordonnees_aleatoires_ignorees': 0, 'resteraient_brouillon': 0,
             'geolocalisees': 0, 'geolocalisees_approx': 0,
             'photos_ok': 0, 'photos_echec': 0,
             'raisons_rejet': {},
@@ -302,9 +447,19 @@ class Command(BaseCommand):
     def _rejeter(self, bilan, raison):
         bilan['rejetees'] += 1
         bilan['raisons_rejet'][raison] = bilan['raisons_rejet'].get(raison, 0) + 1
+        if raison == 'prix corrigé automatiquement (÷10 ou ÷100)':
+            bilan['prix_corriges_rejetes'] += 1
 
     @transaction.atomic
     def _importer_entree(self, source, entree, bot, options, bilan):
+        point_aleatoire = bool(entree.get('_point_aleatoire')) or _precision_aleatoire(
+            entree.get('localisation_precision')
+        )
+        lat_f = entree.get('_latitude', entree.get('latitude'))
+        lng_f = entree.get('_longitude', entree.get('longitude'))
+        if options['dry_run'] and point_aleatoire and (lat_f is not None or lng_f is not None):
+            bilan['coordonnees_aleatoires_ignorees'] += 1
+
         source_id = str(entree.get('id_annonce') or '').strip()
         if not source_id:
             self._rejeter(bilan, 'id_annonce absent')
@@ -312,6 +467,11 @@ class Command(BaseCommand):
 
         if Annonce.objects.filter(source=source, source_id=source_id).exists():
             bilan['deja_importees'] += 1
+            return
+
+        prix_note = entree.get('_prix_note', entree.get('prix_note'))
+        if _prix_note_correction_automatique(prix_note):
+            self._rejeter(bilan, 'prix corrigé automatiquement (÷10 ou ÷100)')
             return
 
         titre = (entree.get('titre') or '').strip()
@@ -371,8 +531,7 @@ class Command(BaseCommand):
         description = (entree.get('description') or '').strip()
 
         # ── Géolocalisation : COMMUNE (précis) puis, à défaut, RÉGION
-        # (approximatif) — cf. docstring du module pour la distinction et
-        # ses conséquences (is_geolocated()/can_publish()).
+        # (approximatif) — cf. docstring du module pour la distinction.
         ville_brute = _ville_brute_depuis_url_avito(entree.get('url', '')) if source == 'avito' else None
         commune_geom = self._communes_normalisees.get(_normaliser(ville_brute)) if ville_brute else None
 
@@ -381,8 +540,9 @@ class Command(BaseCommand):
         # exploitable) — titre + description + segment d'URL brut le cas
         # échéant (un intitulé d'URL Avito non reconnu comme commune, ex.
         # "region-de-fes", peut tout de même matcher une région).
+        lieu_detecte = None if point_aleatoire else entree.get('_lieu_detecte')
         texte_recherche = _normaliser_pour_recherche(
-            f"{titre} {description} {ville_brute or ''}"
+            f"{titre} {description} {ville_brute or ''} {lieu_detecte or ''}"
         )
         if commune_geom is None:
             commune_geom = _chercher_lieu_dans_texte(texte_recherche, self._communes_tries)
@@ -391,8 +551,28 @@ class Command(BaseCommand):
         if commune_geom is None:
             region_approx = _chercher_lieu_dans_texte(texte_recherche, self._regions_tries)
 
+        # Dernier recours (jeu nettoyé uniquement) : point fourni par le
+        # fichier, rattaché à la commune officielle qui le contient.
+        precision_fichier = None
+        if (
+            not point_aleatoire
+            and commune_geom is None
+            and lat_f is not None
+            and lng_f is not None
+        ):
+            point_fichier = Point(float(lng_f), float(lat_f), srid=4326)
+            commune_fichier = CommuneGeom.objects.filter(geom__contains=point_fichier).first()
+            if commune_fichier is not None:
+                commune_geom = commune_fichier
+                region_approx = None
+                precision_fichier = 'fichier'
+
         latitude = longitude = geom = None
-        if commune_geom is not None:
+        if precision_fichier is not None:
+            latitude, longitude = float(lat_f), float(lng_f)
+            geom = Point(longitude, latitude, srid=4326)
+            bilan['geolocalisees_fichier'] = bilan.get('geolocalisees_fichier', 0) + 1
+        elif commune_geom is not None:
             centroide = commune_geom.geom.centroid
             latitude, longitude = centroide.y, centroide.x
             geom = Point(longitude, latitude, srid=4326)
@@ -404,12 +584,17 @@ class Command(BaseCommand):
                 geom = Point(longitude, latitude, srid=4326)
                 bilan['geolocalisees_approx'] += 1
 
+        if options['dry_run']:
+            bilan['importables'] += 1
+            bilan['resteraient_brouillon'] += 1
+            return
+
         parcelle = Parcelle.objects.create(
             # `commune_geom` jamais renseigné pour un repli RÉGION (seul le
-            # cas COMMUNE ci-dessus le fait) : is_geolocated() (annonces/
-            # models.py) exige commune_geom_id + lat/lng, donc ces annonces
-            # approximatives restent non "géolocalisées" au sens strict —
-            # can_publish() continue de les bloquer, seule la carte du
+            # cas COMMUNE identifié par le texte ou un point de fichier fiable
+            # ci-dessus le fait) : is_geolocated() (annonces/models.py) exige
+            # commune_geom_id + lat/lng, donc ces annonces approximatives ne
+            # sont pas "géolocalisées" au sens strict — seule la carte du
             # catalogue affiche leur pin (lat/lng suffisent à
             # CarteParcelles.tsx, cf. AnnonceAPIFilter.lat_min/max/lng_min/max
             # côté API qui filtrent déjà directement sur ces deux champs).
@@ -425,10 +610,12 @@ class Command(BaseCommand):
                 'categorie_source': entree.get('categorie'),
                 'titre_foncier_source': entree.get('titre_foncier'),
                 'date_scraping_source': entree.get('date_scraping'),
+                'date_publication_source': entree.get('_date_publication_source'),
+                'prix_note_source': entree.get('_prix_note'),
                 # Traçabilité de la précision — jamais consommé par le
                 # frontend (le champ n'existe nulle part côté DTO/API), utile
                 # seulement pour un audit ultérieur en base ou en admin.
-                'geoloc_precision': 'commune' if commune_geom is not None else ('region' if region_approx is not None else None),
+                'geoloc_precision': precision_fichier or ('commune' if commune_geom is not None else ('region' if region_approx is not None else None)),
             },
         )
 
@@ -439,6 +626,7 @@ class Command(BaseCommand):
             description=description,
             prix_mad=prix_mad,
             statut=Annonce.StatutAnnonce.BROUILLON,
+            date_publication=None,
             source=source,
             source_id=source_id,
             source_url=(entree.get('url') or '')[:500] or None,
@@ -446,13 +634,6 @@ class Command(BaseCommand):
 
         if not options['skip_images']:
             self._importer_photos(entree.get('images') or [], annonce, options['max_photos'], bilan)
-
-        peut_publier, _raisons = annonce.can_publish()
-        if peut_publier:
-            annonce.statut = Annonce.StatutAnnonce.EN_LIGNE
-            annonce.date_publication = timezone.now()
-            annonce.save(update_fields=['statut', 'date_publication'])
-            bilan['publiees'] += 1
 
         bilan['importees'] += 1
 
