@@ -140,6 +140,8 @@ services:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       CDSE_CLIENT_ID: ${CDSE_CLIENT_ID:-}
       CDSE_CLIENT_SECRET: ${CDSE_CLIENT_SECRET:-}
+      # Sol iSDAsoil : URL publique ou dossier local (cf. .env.example).
+      AGRISCORE_ISDASOIL_RACINE: ${AGRISCORE_ISDASOIL_RACINE:-}
       SENTRY_DSN: ${SENTRY_DSN:-}
     command: ["python", "manage.py", "runserver", "0.0.0.0:8000"]
     ports:

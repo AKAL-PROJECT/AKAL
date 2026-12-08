@@ -387,8 +387,17 @@ def _faux_agent(dimension, valeurs, statut='ok', appels=None):
     return _Agent
 
 
-def _agents(appels=None, **pannes):
+VALEURS_ISDA = {
+    'ph_eau': 7.4, 'ph_eau_ecart_type': 0.5, 'texture_usda': 'argile', 'type_sol': 'argileux',
+    'profondeur_sol_cm': 120, 'profondeur_plafonnee': False, 'profondeur_sol_ecart_type': 40,
+}
+
+
+def _agents(appels=None, valeurs_isda=None, **pannes):
     return {
+        'isdasoil': _faux_agent(
+            'sol', VALEURS_ISDA if valeurs_isda is None else valeurs_isda, pannes.get('isdasoil', 'ok'), appels,
+        ),
         'soilgrids': _faux_agent('sol', {'ph_eau': 7.2, 'type_sol': 'franc'}, pannes.get('soilgrids', 'ok'), appels),
         'era5': _faux_agent('climat', {'pluviometrie_mm': 475.1}, pannes.get('era5', 'ok'), appels),
         'glo90': _faux_agent('topo', {'pente_pct': 2.0, 'altitude_m': 99.0}, pannes.get('glo90', 'ok'), appels),
@@ -427,16 +436,22 @@ class CollecteAutomatiqueTests(APITestCase):
         self.assertEqual(
             {k: (v['valeur'], v['statut']) for k, v in donnees.items()},
             {
-                'ph_eau': (7.2, 'estime'), 'texture_sol': ('franc', 'estime'),
+                # iSDAsoil est prioritaire sur SoilGrids pour le sol, et fournit la profondeur.
+                'ph_eau': (7.4, 'estime'), 'texture_sol': ('argileux', 'estime'),
+                'profondeur_sol_cm': (120, 'estime'),
                 'pluviometrie_mm': (475.1, 'estime'), 'pente_pct': (2.0, 'estime'),
                 'irrigation_disponible': (False, 'declare'),  # de l'annonce, inchangé
             },
         )
-        self.assertEqual(donnees['ph_eau']['source'], 'SoilGrids 2.0 (ISRIC)')
+        self.assertEqual(donnees['ph_eau']['source'], 'iSDAsoil v1 (iSDA)')
         self.assertEqual(donnees['pente_pct']['source'], 'Copernicus GLO-90 via Open-Meteo')
         self.assertEqual(donnees['pluviometrie_mm']['date'], DATE_COLLECTE)
-        self.assertIsNone(donnees['ph_eau']['incertitude'])  # confiance agent ≠ marge inventée
-        self.assertEqual(len(self.appels), 3)
+        # Écart-type publié par iSDAsoil → incertitude ; confiance d'agent ≠ marge inventée.
+        self.assertEqual(donnees['ph_eau']['incertitude'], 0.5)
+        self.assertEqual(donnees['profondeur_sol_cm']['incertitude'], 40)
+        self.assertIsNone(donnees['texture_sol']['incertitude'])
+        self.assertIsNone(donnees['pente_pct']['incertitude'])
+        self.assertEqual(len(self.appels), 4)  # iSDAsoil, SoilGrids, ERA5, GLO-90
 
     def test_resultat_strictement_celui_du_moteur_sur_les_donnees_collectees(self):
         rep = self._poster(self.exacte, {'culture': 'olivier', 'collecte_automatique': True})
@@ -448,9 +463,9 @@ class CollecteAutomatiqueTests(APITestCase):
             ) for k, v in resultat['donnees_utilisees'].items()
         })
         self.assertEqual(evaluer(entree, 'olivier').to_dict(), resultat)
-        # Profondeur et salinité sans source : le moteur ne peut pas exclure N.
+        # Salinité toujours sans source : le moteur ne peut pas exclure N.
         self.assertEqual(resultat['plancher'], 'N')
-        self.assertIn('profondeur_sol_cm', resultat['facteurs_incertains'])
+        self.assertIn('salinite_ece_dsm', resultat['facteurs_incertains'])
 
     def test_localisation_commune_seule_la_pluie_est_utilisee(self):
         rep = self._poster(self.commune, {'culture': 'orge', 'collecte_automatique': True})
@@ -488,14 +503,43 @@ class CollecteAutomatiqueTests(APITestCase):
         self.assertTrue(any('désactivée' in n for n in rep.json()['notes_entree']))
 
     def test_source_en_panne_facteur_laisse_inconnu(self):
-        with patch.dict(module_collecte.AGENTS, _agents(soilgrids='indisponible')):
+        with patch.dict(module_collecte.AGENTS, _agents(isdasoil='indisponible', soilgrids='indisponible')):
             rep = self.client.post(
                 _url_evaluations(self.exacte.id), {'culture': 'olivier', 'collecte_automatique': True}, format='json',
             )
         corps = rep.json()
         self.assertNotIn('ph_eau', corps['resultat']['donnees_utilisees'])
+        self.assertNotIn('profondeur_sol_cm', corps['resultat']['donnees_utilisees'])
         self.assertIn('pente_pct', corps['resultat']['donnees_utilisees'])
         self.assertTrue(any('indisponible' in n for n in corps['notes_entree']))
+        self.assertTrue(any('laissé(s) inconnu(s)' in n and 'ph_eau' in n for n in corps['notes_entree']))
+
+    def test_soilgrids_en_secours_si_isdasoil_indisponible(self):
+        with patch.dict(module_collecte.AGENTS, _agents(isdasoil='indisponible')):
+            rep = self.client.post(
+                _url_evaluations(self.exacte.id), {'culture': 'olivier', 'collecte_automatique': True}, format='json',
+            )
+        corps = rep.json()
+        donnees = corps['resultat']['donnees_utilisees']
+        self.assertEqual((donnees['ph_eau']['valeur'], donnees['ph_eau']['source']), (7.2, 'SoilGrids 2.0 (ISRIC)'))
+        self.assertIsNone(donnees['ph_eau']['incertitude'])  # SoilGrids : pas d'écart-type lu
+        self.assertNotIn('profondeur_sol_cm', donnees)  # SoilGrids ne la fournit pas
+        self.assertTrue(any('ph_eau' in n and 'secours' in n for n in corps['notes_entree']))
+        self.assertTrue(any('laissé(s) inconnu(s)' in n and 'profondeur_sol_cm' in n for n in corps['notes_entree']))
+
+    def test_isdasoil_sans_profondeur_signale_affleurement_sans_inventer(self):
+        sans_profondeur = {
+            'ph_eau': 8.1, 'type_sol': 'franc',
+            'remarques': ['profondeur sans donnée : iSDAsoil masque les affleurements rocheux'],
+        }
+        with patch.dict(module_collecte.AGENTS, _agents(valeurs_isda=sans_profondeur)):
+            rep = self.client.post(
+                _url_evaluations(self.exacte.id), {'culture': 'olivier', 'collecte_automatique': True}, format='json',
+            )
+        corps = rep.json()
+        self.assertNotIn('profondeur_sol_cm', corps['resultat']['donnees_utilisees'])
+        self.assertEqual(corps['resultat']['donnees_utilisees']['ph_eau']['valeur'], 8.1)
+        self.assertTrue(any('affleurements rocheux' in n for n in corps['notes_entree']))
 
     def test_valeur_fournie_prime_sur_la_collecte(self):
         rep = self._poster(self.exacte, {
@@ -504,7 +548,7 @@ class CollecteAutomatiqueTests(APITestCase):
         })
         obs = rep.json()['resultat']['donnees_utilisees']['ph_eau']
         self.assertEqual((obs['valeur'], obs['statut'], obs['source']), (8.1, 'mesure', 'labo'))
-        self.assertTrue(any('remplace' in n and 'SoilGrids' in n for n in rep.json()['notes_entree']))
+        self.assertTrue(any('remplace' in n and 'iSDAsoil' in n for n in rep.json()['notes_entree']))
 
     def test_saisie_invalide_rejetee_avant_tout_appel_externe(self):
         rep = self._poster(self.exacte, {
@@ -536,11 +580,12 @@ class CollecteAutomatiqueTests(APITestCase):
     def test_referentiel_decrit_les_sources_et_les_facteurs_sans_source(self):
         corps = self.client.get('/api/agriscore-v2/referentiel/').json()
         codes = {s['code']: s for s in corps['sources_automatiques']}
-        self.assertEqual(set(codes), {'soilgrids', 'era5', 'glo90'})
+        self.assertEqual(set(codes), {'isdasoil', 'soilgrids', 'era5', 'glo90'})
+        self.assertEqual(codes['isdasoil']['facteurs'], ['ph_eau', 'profondeur_sol_cm', 'texture_sol'])
         self.assertEqual(codes['soilgrids']['facteurs'], ['ph_eau', 'texture_sol'])
         self.assertTrue(all(s['statut_attribue'] == 'estime' for s in codes.values()))
         self.assertIn('non commercial', codes['era5']['conditions'])
-        self.assertIn('profondeur_sol_cm', corps['facteurs_sans_source'])
+        self.assertNotIn('profondeur_sol_cm', corps['facteurs_sans_source'])
         self.assertIn('salinite_ece_dsm', corps['facteurs_sans_source'])
 
     def test_resume_parcelle_precision_et_cultures_annonce(self):

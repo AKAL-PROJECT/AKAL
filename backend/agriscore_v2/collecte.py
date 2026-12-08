@@ -5,20 +5,28 @@ AKAL renseigne lui-même ce qu'il peut, à partir des sources DÉJÀ intégrées
 pipeline v1 (agriscore.agents) — aucune nouvelle API, aucun nouveau service :
 
     ==================  ===============================  ======================
-    Facteur v2          Agent v1 réutilisé               Source
+    Facteur v2          Agent réutilisé                  Source
     ==================  ===============================  ======================
-    ph_eau              AgentSolReel  (``ph_eau``)       SoilGrids 2.0, 250 m
-    texture_sol         AgentSolReel  (``type_sol``)     SoilGrids 2.0, 250 m
+    ph_eau              AgentSolIsda  (``ph_eau``)       iSDAsoil, 30 m
+                        puis AgentSolReel (secours)      SoilGrids 2.0, 250 m
+    texture_sol         AgentSolIsda  (``type_sol``)     iSDAsoil, 30 m
+                        puis AgentSolReel (secours)      SoilGrids 2.0, 250 m
+    profondeur_sol_cm   AgentSolIsda                     iSDAsoil, 30 m
     pluviometrie_mm     AgentClimatReel                  ERA5 / Open-Meteo
     pente_pct           AgentTopoOpenMeteo               Copernicus GLO-90
     ==================  ===============================  ======================
+
+Quand deux sources fournissent le même facteur, la première de ``SOURCES``
+qui renvoie une valeur l'emporte ; les suivantes ne servent qu'en secours.
 
 Qualification (aucune donnée n'est présentée plus solide qu'elle n'est) :
 
 * Toute valeur collectée est ``estime`` : un modèle ou un raster, pas une
   mesure sur la parcelle. Le moteur applique alors sa marge forfaitaire.
   La ``confiance`` des agents v1 n'est PAS convertie en incertitude ±u :
-  ce serait inventer une marge d'erreur.
+  ce serait inventer une marge d'erreur. Seule exception : un écart-type
+  PUBLIÉ par le producteur de la donnée (iSDAsoil) devient ``incertitude``
+  (± 1 écart-type) ; le moteur retient alors la plus large des deux marges.
 * Une valeur n'est utilisée que si la LOCALISATION de la parcelle est assez
   précise pour la source. Les annonces importées n'ont souvent que le
   centre de leur commune (``metadata.geoloc_precision = "commune"``) : un
@@ -42,8 +50,9 @@ from dataclasses import dataclass, field
 
 from agriscore.agents import AgentClimatReel, AgentSolReel, AgentTopoOpenMeteo
 from agriscore.agents.base import Agent
+from agriscore.agents.sol_isda import AgentSolIsda
 from agriscore.v2 import Observation, StatutPreuve
-from agriscore.v2.profiles import PENTE, PH, PLUVIO, TEXTURE
+from agriscore.v2.profiles import PENTE, PH, PLUVIO, PROFONDEUR, TEXTURE
 
 #: Précision de la localisation d'une parcelle, de la meilleure à la pire.
 PRECISION_PARCELLE = 'parcelle'   # point posé lors du dépôt de l'annonce
@@ -78,6 +87,8 @@ class SourceAutomatique:
     precision_max: str
     #: facteur v2 → (clé dans AgentResult.valeurs, unité)
     facteurs: dict[str, tuple[str, str]] = field(default_factory=dict)
+    #: facteur v2 → clé de l'écart-type PUBLIÉ par la source (devient ``incertitude``).
+    incertitudes: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -96,6 +107,31 @@ class SourceAutomatique:
 
 
 SOURCES: tuple[SourceAutomatique, ...] = (
+    SourceAutomatique(
+        code='isdasoil',
+        libelle='iSDAsoil v1 (iSDA)',
+        fournisseur='iSDA — Innovative Solutions for Decision Agriculture',
+        nature="Carte des sols d'Afrique produite par apprentissage automatique",
+        resolution='maille de 30 m',
+        periode='prédictions 2001–2017 ; horizon 0–20 cm pour le pH et la texture',
+        limites=(
+            "Prédiction d'un modèle, pas une analyse de la parcelle ; qualité au Maroc non "
+            "documentée (échantillons d'entraînement surtout subsahariens). La profondeur est "
+            "celle de la roche, plafonnée à 200 cm ; les affleurements rocheux sont masqués. "
+            "Le type de sol est ramené des 12 classes USDA aux 4 catégories du moteur."
+        ),
+        conditions=(
+            "Gratuit, sans clé, licence CC BY 4.0 (attribution). Fichiers publics lus "
+            "localement ou à distance, sans API."
+        ),
+        precision_max=PRECISION_PARCELLE,
+        facteurs={
+            PH: ('ph_eau', 'pH'),
+            TEXTURE: ('type_sol', ''),
+            PROFONDEUR: ('profondeur_sol_cm', 'cm'),
+        },
+        incertitudes={PH: 'ph_eau_ecart_type', PROFONDEUR: 'profondeur_sol_ecart_type'},
+    ),
     SourceAutomatique(
         code='soilgrids',
         libelle='SoilGrids 2.0 (ISRIC)',
@@ -155,6 +191,7 @@ SOURCES: tuple[SourceAutomatique, ...] = (
 
 #: Agent v1 réutilisé pour chaque source (fabriques, pour pouvoir les remplacer en test).
 AGENTS: dict[str, Callable[[], Agent]] = {
+    'isdasoil': AgentSolIsda,
     'soilgrids': AgentSolReel,
     'era5': AgentClimatReel,
     'glo90': AgentTopoOpenMeteo,
@@ -162,7 +199,6 @@ AGENTS: dict[str, Callable[[], Agent]] = {
 
 #: Facteurs pour lesquels AKAL ne dispose aujourd'hui d'AUCUNE source automatique.
 FACTEURS_SANS_SOURCE = {
-    'profondeur_sol_cm': "Aucune source intégrée ne fournit la profondeur de sol.",
     'salinite_ece_dsm': "Aucune source intégrée ne fournit la salinité du sol (ECe).",
     'eau_volume_m3_ha_an': "Le volume d'eau mobilisable ne se lit dans aucune base publique.",
     'ecw_irrigation_dsm': "La salinité de l'eau d'irrigation demande une analyse.",
@@ -232,26 +268,46 @@ def collecter(parcelle, sources: Sequence[SourceAutomatique] = SOURCES) -> Colle
         resultats = list(executor.map(lambda s: AGENTS[s.code]().collecter(lat, lon), retenues))
 
     suffixe = '' if collecte.precision == PRECISION_PARCELLE else ' — centre de la commune'
+    deja_tentes: set[str] = set()  # facteurs qu'une source prioritaire devait fournir
     for source, resultat in zip(retenues, resultats):
         if resultat.statut != 'ok':
             collecte.notes.append(
                 f"{source.libelle} sans valeur exploitable (source indisponible ou zone non "
-                f"couverte) : {', '.join(sorted(source.facteurs))} laissé(s) inconnu(s)."
+                f"couverte) : {', '.join(sorted(source.facteurs))}."
             )
+            deja_tentes.update(source.facteurs)
             continue
+        for remarque in resultat.valeurs.get('remarques') or ():
+            collecte.notes.append(f"{source.libelle} : {remarque}.")
         for facteur, (cle, unite) in source.facteurs.items():
+            if facteur in collecte.observations:
+                continue  # déjà fourni par une source prioritaire
             valeur = resultat.valeurs.get(cle)
             if valeur is None or isinstance(valeur, bool):
-                collecte.notes.append(f"{source.libelle} : {facteur} absent de la réponse, laissé inconnu.")
+                collecte.notes.append(f"{source.libelle} : {facteur} absent de la réponse.")
                 continue
+            incertitude = resultat.valeurs.get(source.incertitudes.get(facteur, ''))
+            if isinstance(incertitude, bool) or not isinstance(incertitude, (int, float)):
+                incertitude = None
             try:
                 collecte.observations[facteur] = Observation(
                     valeur=valeur,
                     statut=StatutPreuve.ESTIME,
                     source=source.libelle + suffixe,
                     unite=unite,
+                    incertitude=incertitude,
                     date=resultat.date_collecte,
                 )
             except (TypeError, ValueError):
-                collecte.notes.append(f"{source.libelle} : {facteur} illisible, laissé inconnu.")
+                collecte.notes.append(f"{source.libelle} : {facteur} illisible.")
+                continue
+            if facteur in deja_tentes:
+                collecte.notes.append(f"{facteur} : {source.libelle} utilisé en secours.")
+        deja_tentes.update(source.facteurs)
+
+    manquants = sorted({f for s in retenues for f in s.facteurs} - set(collecte.observations))
+    if manquants:
+        collecte.notes.append(
+            f"Aucune source automatique n'a fourni : {', '.join(manquants)} — laissé(s) inconnu(s)."
+        )
     return collecte
