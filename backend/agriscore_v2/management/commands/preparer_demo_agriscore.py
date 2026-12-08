@@ -55,6 +55,7 @@ from annonces.models import Annonce, Parcelle, Photo
 from geo.models import CommuneGeom
 
 FICHIER_PROFILS = Path(__file__).resolve().parents[2] / 'demo' / 'profils_demo.json'
+DOSSIER_PHOTOS = FICHIER_PROFILS.parent / 'photos'
 SOURCE = Annonce.Source.SYNTHETIC_DEMO
 SOURCE_OBSERVATION = 'synthetic_demo — donnée fictive de démonstration'
 MAX_ANNONCES_DEMO = 3
@@ -228,6 +229,7 @@ class Command(BaseCommand):
             'v1': profil['v1'],
             'v2': profil['v2'],
             'complements': profil.get('complements') or {},
+            'photos': profil.get('photos') or [],
         }
         champs_parcelle = {
             'surface_ha': Decimal(str(profil['surface_ha'])),
@@ -242,6 +244,7 @@ class Command(BaseCommand):
         }
         annonce = Annonce.objects.filter(source=SOURCE, source_id=profil['source_id']).select_related('parcelle').first()
         cree = annonce is None
+        photos_precedentes = None if cree else (annonce.parcelle.metadata or {}).get('synthetic_demo', {}).get('photos')
         if cree:
             parcelle = Parcelle.objects.create(**champs_parcelle)
             annonce = Annonce(parcelle=parcelle, source=SOURCE, source_id=profil['source_id'], slug=profil['slug'])
@@ -262,13 +265,31 @@ class Command(BaseCommand):
         annonce.epingle_rang = rang if fin else None
         annonce.epingle_jusqu_a = fin
         annonce.save()
-        if not annonce.photos.exists():
-            for ordre in range(2):
-                photo = Photo(annonce=annonce, ordre=ordre)
-                photo.image.save(f"demo_{profil['source_id']}_{ordre}.jpg",
-                                 ContentFile(_photo(profil['titre'], tuple(profil['couleur_photo']), ordre)),
-                                 save=True)
+        self._photos(annonce, profil, photos_precedentes)
         return annonce, cree
+
+    def _photos(self, annonce, profil, precedentes):
+        """Photos d'illustration (libres de droits, cf. demo/photos/CREDITS.md).
+
+        Remplace les photos de l'annonce de démonstration si la liste du profil
+        a changé ; à défaut de liste, images générées.
+        """
+        fichiers = profil.get('photos') or []
+        if annonce.photos.exists() and precedentes == fichiers:
+            return
+        for photo in annonce.photos.all():  # annonce synthetic_demo uniquement
+            photo.image.delete(save=False)
+            photo.delete()
+        if fichiers:
+            for ordre, nom in enumerate(fichiers):
+                contenu = (DOSSIER_PHOTOS / nom).read_bytes()
+                Photo(annonce=annonce, ordre=ordre).image.save(
+                    f"demo_{profil['source_id']}_{nom}", ContentFile(contenu), save=True)
+        else:
+            for ordre in range(2):
+                Photo(annonce=annonce, ordre=ordre).image.save(
+                    f"demo_{profil['source_id']}_{ordre}.jpg",
+                    ContentFile(_photo(profil['titre'], tuple(profil['couleur_photo']), ordre)), save=True)
 
     def _scores_et_rapport(self, annonce, profil):
         parcelle = annonce.parcelle

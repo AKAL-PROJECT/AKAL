@@ -28,6 +28,7 @@
       "acces_routier": "goudron",
       "commune": {"nom": "Ain Taoujdate", "province": "El Hajeb"},
       "couleur_photo": [86, 128, 62],
+      "photos": ["A_1.jpg", "A_2.jpg"],
       "v1": {
         "sol": {"valeurs": {"ph_eau": 7.4, "type_sol": "franc"}, "confiance": 0.6},
         "climat": {"valeurs": {"pluviometrie_mm": 550, "variabilite_cv_pct": 22}, "confiance": 0.85},
@@ -64,6 +65,7 @@
       "acces_routier": "piste",
       "commune": {"nom": "Sidi El Aidi", "province": "Settat"},
       "couleur_photo": [150, 120, 72],
+      "photos": ["B_1.jpg", "B_2.jpg"],
       "v1": {
         "sol": {"valeurs": {"ph_eau": 7.9, "type_sol": "argileux"}, "confiance": 0.6},
         "climat": {"valeurs": {"pluviometrie_mm": 340, "variabilite_cv_pct": 35}, "confiance": 0.85},
@@ -100,6 +102,7 @@
       "acces_routier": "difficile",
       "commune": {"nom": "Zoumi", "province": "Ouezzane"},
       "couleur_photo": [120, 112, 96],
+      "photos": ["C_1.jpg", "C_2.jpg"],
       "v1": {
         "sol": {"valeurs": {"ph_eau": 8.3, "type_sol": "caillouteux"}, "confiance": 0.6},
         "climat": {"valeurs": {"pluviometrie_mm": 480}, "confiance": 0.85},
