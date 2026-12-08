@@ -1,4 +1,5 @@
 # pyrefly: ignore [missing-import]
+from django.conf import settings
 from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
@@ -46,13 +47,17 @@ class UserSerializer(serializers.ModelSerializer):
     # fait qu'éviter d'afficher un lien qui renverrait 403.
     peut_moderer = serializers.SerializerMethodField()
     peut_suspendre_comptes = serializers.SerializerMethodField()
+    # Outil interne AgriScore v2 (expérimental) : vrai seulement si le flag
+    # AGRISCORE_V2_ACTIF est levé ET que le compte peut consulter les
+    # évaluations — sinon l'API répond 404/403, inutile d'afficher le lien.
+    peut_agriscore_v2 = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = [
             'id', 'email', 'nom', 'prenom', 'telephone', 'telephone_verifie',
             'avatar', 'role', 'is_verified', 'date_inscription', 'peut_moderer',
-            'peut_suspendre_comptes',
+            'peut_suspendre_comptes', 'peut_agriscore_v2',
         ]
         read_only_fields = fields
 
@@ -69,6 +74,11 @@ class UserSerializer(serializers.ModelSerializer):
 
     def get_peut_suspendre_comptes(self, obj):
         return obj.has_perm('accounts.suspendre_utilisateur')
+
+    def get_peut_agriscore_v2(self, obj):
+        return bool(getattr(settings, 'AGRISCORE_V2_ACTIF', False)) and obj.has_perm(
+            'agriscore_v2.view_evaluationagriscorev2'
+        )
 
 
 # Plafond de taille pour l'avatar — même valeur que MAX_PHOTO_OCTETS

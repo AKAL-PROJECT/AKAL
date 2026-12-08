@@ -318,6 +318,11 @@ REST_FRAMEWORK = {
         # reste. 15/h reste large pour un usage réel (comparer une dizaine de
         # parcelles depuis les fiches).
         'passeport': '15/hour',
+        # Évaluation AgriScore v2 avec collecte automatique
+        # (agriscore_v2/collecte.py) — jusqu'à 3 appels externes (SoilGrids,
+        # Open-Meteo ×2) par parcelle jamais vue ; cache 30 j par coordonnées
+        # ensuite. Par compte (outil réservé aux comptes habilités).
+        'agriscore_v2_collecte': '60/hour',
     },
 }
 

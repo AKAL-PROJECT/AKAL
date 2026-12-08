@@ -129,6 +129,9 @@ services:
       # AKAL_DATASET=all et SEED_SCRAPED_ON_START=1 dans le .env racine.
       AKAL_DATASET: ${AKAL_DATASET:-simulated}
       SEED_SCRAPED_ON_START: ${SEED_SCRAPED_ON_START:-0}
+      # AgriScore v2 (expérimental, outil interne) : coupé par défaut comme
+      # en prod. AGRISCORE_V2_ACTIF=1 dans le .env racine pour l'activer.
+      AGRISCORE_V2_ACTIF: ${AGRISCORE_V2_ACTIF:-0}
       # Secret partagé avec le service frontend : seul un appel porteur de ce
       # secret peut transmettre l'IP du visiteur (akal/middleware.py).
       AKAL_PROXY_SECRET: ${AKAL_PROXY_SECRET:-dev-compose-proxy-secret}

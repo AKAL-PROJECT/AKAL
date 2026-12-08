@@ -1,8 +1,13 @@
 """
 Endpoint EXPÉRIMENTAL AgriScore v2 — usage interne uniquement.
 
+    GET  /api/agriscore-v2/referentiel/                   → cultures, seuils, statuts
+    GET  /api/agriscore-v2/parcelles/?q=…                 → parcelles à évaluer
     POST /api/agriscore-v2/parcelles/<uuid>/evaluations/  → évaluer et enregistrer
-    GET  /api/agriscore-v2/parcelles/<uuid>/evaluations/  → historique (résumés)
+         (``collecte_automatique: true`` : AKAL collecte d'abord les données
+         disponibles, cf. agriscore_v2/collecte.py ; limité par le scope
+         ``agriscore_v2_collecte``)
+    GET  /api/agriscore-v2/parcelles/<uuid>/evaluations/  → parcelle + historique (résumés)
     GET  /api/agriscore-v2/evaluations/<uuid>/            → une évaluation complète
 
 Trois barrières, dans cet ordre :
@@ -21,19 +26,29 @@ interne, pas une fonctionnalité du propriétaire.
 from __future__ import annotations
 
 from django.conf import settings
+from django.db.models import Count, F, Max, Q
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import permissions, status
 from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from agriscore.v2 import PROFILS, StatutPreuve
+from agriscore.v2.factors import ECW, IRRIGATION, VOLUME_EAU
+from agriscore.v2.profiles import FACTEURS
+from agriscore.v2.risks import GEL_PRINTANIER
+from agriscore_v2.collecte import FACTEURS_SANS_SOURCE, SOURCES, precision_localisation
+from agriscore_v2.empreinte import instantane
 from agriscore_v2.models import EvaluationAgriScoreV2
 from agriscore_v2.services import ErreurSaisie, evaluer_parcelle, representer
 from annonces.models import Parcelle
 
 #: Nombre maximal d'évaluations listées pour une parcelle (les plus récentes).
 LIMITE_HISTORIQUE = 100
+#: Nombre maximal de parcelles renvoyées par la recherche.
+LIMITE_PARCELLES = 50
 
 
 class PeutUtiliserAgriScoreV2(permissions.BasePermission):
@@ -77,6 +92,82 @@ def _resume(e: EvaluationAgriScoreV2) -> dict:
     }
 
 
+def _resume_parcelle(p: Parcelle) -> dict:
+    """Ce qui permet de reconnaître une parcelle dans l'outil interne."""
+    annonce = next(iter(p.annonces.all()), None)  # préchargées (prefetch_related)
+    # Référentiel officiel d'abord (nom_affichage), ancien `commune` sinon.
+    if p.commune_geom:
+        commune = p.commune_geom.nom_affichage
+    else:
+        commune = p.commune.nom if p.commune else None
+    return {
+        'id': str(p.id),
+        'titre': annonce.titre if annonce else None,
+        'annonce_slug': annonce.slug if annonce else None,
+        'commune': commune,
+        'surface_ha': str(p.surface_ha),
+        'acces_eau': p.acces_eau,
+        'topographie': p.topographie,
+        'latitude': p.latitude,
+        'longitude': p.longitude,
+        'precision_localisation': precision_localisation(p),
+        # Cultures citées par l'annonce importée : contexte, jamais une donnée du moteur.
+        'cultures_annonce': [c for c in ((p.metadata or {}).get('culture') or []) if isinstance(c, str)],
+    }
+
+
+class ReferentielAPIView(_BaseAgriScoreV2):
+    """Le référentiel du moteur tel qu'il est appliqué (seuils non validés compris) :
+    le front l'affiche au lieu d'en recopier une version qui divergerait."""
+
+    @extend_schema(
+        operation_id='agriscore_v2_referentiel',
+        responses={200: dict, 401: dict, 403: dict, 404: dict},
+        description="EXPÉRIMENTAL — cultures, critères (bandes S1/S2/S3), statuts de preuve "
+                    "et observations annexes acceptées par le moteur AgriScore v2.",
+    )
+    def get(self, request):
+        return Response({
+            'cultures': [instantane(p)['culture'] for p in PROFILS.values()],
+            'marges_par_statut': instantane(next(iter(PROFILS.values())))['marges_par_statut'],
+            'statuts': [s.value for s in StatutPreuve],
+            'facteurs': list(FACTEURS),
+            'annexes': [IRRIGATION, VOLUME_EAU, ECW, GEL_PRINTANIER],
+            'sources_automatiques': [s.to_dict() for s in SOURCES],
+            'facteurs_sans_source': FACTEURS_SANS_SOURCE,
+        })
+
+
+class ParcellesAPIView(_BaseAgriScoreV2):
+    @extend_schema(
+        operation_id='agriscore_v2_parcelles',
+        parameters=[OpenApiParameter('q', str, OpenApiParameter.QUERY, required=False)],
+        responses={200: dict, 401: dict, 403: dict, 404: dict},
+        description="EXPÉRIMENTAL — parcelles à évaluer (recherche sur le titre d'annonce ou la "
+                    "commune), avec leur nombre d'évaluations v2.",
+    )
+    def get(self, request):
+        q = (request.query_params.get('q') or '').strip()[:100]
+        parcelles = Parcelle.objects.select_related('commune', 'commune_geom').prefetch_related('annonces')
+        if q:
+            parcelles = parcelles.filter(
+                Q(annonces__titre__icontains=q) | Q(commune__nom__icontains=q)
+                | Q(commune_geom__nom_affichage__icontains=q)
+            )
+        parcelles = parcelles.annotate(
+            nb_evaluations=Count('evaluations_agriscore_v2', distinct=True),
+            derniere_evaluation=Max('evaluations_agriscore_v2__evalue_le'),
+        ).order_by(F('derniere_evaluation').desc(nulls_last=True), '-created_at')[:LIMITE_PARCELLES]
+        return Response({'parcelles': [
+            {
+                **_resume_parcelle(p),
+                'nb_evaluations': p.nb_evaluations,
+                'derniere_evaluation': p.derniere_evaluation.isoformat() if p.derniere_evaluation else None,
+            }
+            for p in parcelles
+        ]})
+
+
 class EvaluationsParcelleAPIView(_BaseAgriScoreV2):
     @extend_schema(
         operation_id='agriscore_v2_evaluer',
@@ -84,7 +175,8 @@ class EvaluationsParcelleAPIView(_BaseAgriScoreV2):
         request=dict, responses={201: dict, 400: dict, 401: dict, 403: dict, 404: dict},
         description="EXPÉRIMENTAL — évalue une parcelle pour une culture (AgriScore v2) et "
                     "enregistre le résultat. Corps : {\"culture\": str, \"observations\": "
-                    "{facteur: {valeur, statut, source?, unite?, incertitude?, date?}}}.",
+                    "{facteur: {valeur, statut, source?, unite?, incertitude?, date?}}, "
+                    "\"collecte_automatique\"?: bool (défaut false)}.",
     )
     def post(self, request, parcelle_id):
         parcelle = get_object_or_404(Parcelle, pk=parcelle_id)
@@ -94,26 +186,48 @@ class EvaluationsParcelleAPIView(_BaseAgriScoreV2):
         observations = corps.get('observations') or {}
         if not isinstance(observations, dict):
             return _erreur(ErreurSaisie("observations doit être un objet JSON.", champ='observations'))
+        collecte = corps.get('collecte_automatique', False)
+        if not isinstance(collecte, bool):
+            return _erreur(ErreurSaisie("collecte_automatique doit être un booléen.", champ='collecte_automatique'))
+        if collecte and not self._collecte_autorisee(request):
+            return Response(
+                {'detail': "Trop d'analyses automatiques pour le moment, réessayez plus tard.",
+                 'code': 'limite_atteinte'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
         try:
             evaluation = evaluer_parcelle(
                 parcelle=parcelle, culture=corps.get('culture'),
                 observations=observations, utilisateur=request.user,
+                collecte_automatique=collecte,
             )
         except ErreurSaisie as exc:
             return _erreur(exc)
         return Response(representer(evaluation), status=status.HTTP_201_CREATED)
 
+    throttle_scope = 'agriscore_v2_collecte'
+
+    def _collecte_autorisee(self, request) -> bool:
+        # Throttle appliqué à la main, seulement quand des API externes peuvent
+        # être appelées : consulter l'historique ou évaluer avec ses seules
+        # données n'est pas limité par ce scope.
+        return ScopedRateThrottle().allow_request(request, self)
+
     @extend_schema(
         operation_id='agriscore_v2_historique',
         parameters=[OpenApiParameter('parcelle_id', str, OpenApiParameter.PATH)],
         responses={200: dict, 401: dict, 403: dict, 404: dict},
-        description="EXPÉRIMENTAL — dernières évaluations AgriScore v2 d'une parcelle (résumés).",
+        description="EXPÉRIMENTAL — la parcelle et ses dernières évaluations AgriScore v2 (résumés).",
     )
     def get(self, request, parcelle_id):
-        parcelle = get_object_or_404(Parcelle.objects.only('id'), pk=parcelle_id)
+        parcelle = get_object_or_404(
+            Parcelle.objects.select_related('commune', 'commune_geom').prefetch_related('annonces'),
+            pk=parcelle_id,
+        )
         evaluations = parcelle.evaluations_agriscore_v2.all()[:LIMITE_HISTORIQUE]
         return Response({
             'parcelle_id': str(parcelle.id),
+            'parcelle': _resume_parcelle(parcelle),
             'evaluations': [_resume(e) for e in evaluations],
         })
 

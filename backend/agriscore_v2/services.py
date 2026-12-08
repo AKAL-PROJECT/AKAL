@@ -11,9 +11,14 @@ Sources de l'entrée, par ordre de priorité :
   2. champs de ``annonces.Parcelle`` qui se traduisent SANS interprétation
      en une observation du moteur (aujourd'hui : ``acces_eau`` irriguée/bour,
      déclaratif) ;
-  3. rien d'autre — en particulier ``topographie`` (catégorie) n'est pas
-     convertie en pente (%), et les agents réseau de la v1 ne sont pas
-     appelés.
+  3. sur demande explicite (``collecte_automatique=True``), les sources
+     automatiques déjà intégrées à AKAL (cf. agriscore_v2/collecte.py),
+     qualifiées ``estime`` et écartées si la localisation est trop imprécise ;
+  4. rien d'autre — en particulier ``topographie`` (catégorie) n'est pas
+     convertie en pente (%).
+
+Une observation fournie par l'appelant prime sur une valeur collectée, qui
+prime elle-même sur un champ de la parcelle ; chaque remplacement est noté.
 """
 
 from __future__ import annotations
@@ -131,22 +136,40 @@ def observations_parcelle(parcelle) -> tuple[dict[str, Observation], list[str]]:
 
 def construire_entree(
     parcelle, fournies: Mapping[str, Mapping[str, Any]] | None,
+    collecte_automatique: bool = False,
 ) -> tuple[EntreeParcelle, list[str]]:
     observations, notes = observations_parcelle(parcelle)
+    # Validées AVANT toute collecte : une saisie invalide n'appelle aucune API.
+    validees = {}
     for cle, donnees in (fournies or {}).items():
         if not isinstance(donnees, Mapping):
             raise ErreurSaisie("Chaque observation doit être un objet JSON.", champ=f'observations.{cle}')
-        obs = observation_depuis_dict(cle, donnees)
+        validees[cle] = observation_depuis_dict(cle, donnees)
+
+    if collecte_automatique:
+        from agriscore_v2.collecte import collecter
+
+        collecte = collecter(parcelle)
+        notes.extend(collecte.notes)
+        for cle, obs in collecte.observations.items():
+            if cle in observations:
+                notes.append(f"{cle} : la valeur collectée remplace celle de la parcelle ({observations[cle].source}).")
+            observations[cle] = obs
+
+    for cle, obs in validees.items():
         if cle in observations:
-            notes.append(f"{cle} : la valeur fournie remplace celle de la parcelle ({observations[cle].source}).")
+            notes.append(f"{cle} : la valeur fournie remplace celle de la parcelle ou de la collecte ({observations[cle].source}).")
         observations[cle] = obs
     return EntreeParcelle(parcelle_id=str(parcelle.pk), observations=observations), notes
 
 
-def evaluer_parcelle(*, parcelle, culture: Any, observations=None, utilisateur=None) -> EvaluationAgriScoreV2:
+def evaluer_parcelle(
+    *, parcelle, culture: Any, observations=None, utilisateur=None,
+    collecte_automatique: bool = False,
+) -> EvaluationAgriScoreV2:
     """Valide, évalue, enregistre. Lève ErreurSaisie sur toute entrée invalide."""
     culture = valider_culture(culture)
-    entree, notes = construire_entree(parcelle, observations)
+    entree, notes = construire_entree(parcelle, observations, collecte_automatique)
     try:
         resultat = evaluer(entree, culture)
     except (TypeError, ValueError) as exc:
