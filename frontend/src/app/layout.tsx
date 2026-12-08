@@ -5,6 +5,7 @@ import GoogleAuthProviderWrapper from "@/components/GoogleAuthProvider";
 import { getCurrentUser } from "@/lib/auth-api";
 import { fetchNombreMessagesNonLus } from "@/lib/messaging-api";
 import { getNombreAnnoncesARevoir } from "@/lib/moderation-api";
+import AssistantChatWidget from "@/components/AssistantChatWidget";
 
 export const metadata: Metadata = {
   title: "AKAL • ⴰⴽⴰⵍ — Plateforme foncière agricole au Maroc",
@@ -39,6 +40,7 @@ export default async function RootLayout({
           {children}
         </SiteChrome>
         </GoogleAuthProviderWrapper>
+        <AssistantChatWidget />
       </body>
     </html>
   );
