@@ -23,6 +23,21 @@
 name: akal
 
 services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n
+    ports: ["5678:5678"]
+    environment:
+      - GENERIC_TIMEZONE=Africa/Casablanca
+      - TZ=Africa/Casablanca
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:-}
+      - N8N_SECURE_COOKIE=false
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - n8n_data:/home/node/.n8n
+    restart: unless-stopped
+
   # ── PostgreSQL 16 + PostGIS ───────────────────────────────────────────
   db:
     image: postgis/postgis:16-3.4
@@ -185,6 +200,8 @@ services:
       backend:
         condition: service_healthy
     environment:
+      N8N_WEBHOOK_URL: http://n8n:5678/webhook/assistant-parcelle
+      N8N_WEBHOOK_TOKEN: ${N8N_WEBHOOK_TOKEN:-}
       # Rendu SERVEUR (Server Components, Server Actions, middleware) : joint
       # le backend par le réseau interne du compose.
       API_URL_INTERNAL: http://backend:8000/api
@@ -203,3 +220,4 @@ services:
 volumes:
   db_data:
   minio_data:
+  n8n_data:

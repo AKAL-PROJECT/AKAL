@@ -1,0 +1,143 @@
+{
+  "name": "AKAL - Assistant Foncier Local (Ollama + SQL + API)",
+  "nodes": [
+    {
+      "parameters": {
+        "public": true,
+        "initialMessages": "Bonjour ! Je suis l'assistant AKAL. Quel terrain agricole recherchez-vous (région, commune, surface en hectares, budget, accès à l'eau, type de sol, AgriScore...) ?",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.1,
+      "position": [-240, -160],
+      "id": "11111111-1111-4111-8111-111111111101",
+      "name": "Chat Test n8n",
+      "webhookId": "akal-chat-test"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "assistant-parcelle",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [-240, 60],
+      "id": "5ddbb679-cb20-42b0-869a-465e4b6a63db",
+      "name": "Webhook",
+      "webhookId": "6e04180f-a865-40b7-b736-924dd6e1b479"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.chatInput || $json.body.message }}",
+        "options": {
+          "systemMessage": "Tu es l'assistant expert en foncier agricole de la plateforme AKAL au Maroc.\nTu disposes de deux outils pour interroger les vraies données de la plateforme :\n1. `Recherche_API_AKAL` : pour les recherches rapides par région, prix max et surface min.\n2. `Requete_SQL_Parcelles` : pour TOUTE recherche précise ou multi-critères dans PostgreSQL (commune, province, accès à l'eau, puits, électricité, titre foncier, type de sol, AgriScore, proximité, comparaisons).\n\nRÈGLES STRICTES :\n- N'invente JAMAIS un terrain, un prix, une surface ou un lieu.\n- Si tu utilises `Requete_SQL_Parcelles` et que tu ne connais pas le nom exact des colonnes, exécute d'abord :\n  SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND (table_name LIKE 'annonces_%' OR table_name LIKE 'geo_%' OR table_name LIKE 'agriscore%') ORDER BY table_name, ordinal_position;\n- Exécute UNIQUEMENT des requêtes `SELECT` (jamais d'écriture ou suppression).\n- Ne donne jamais de numéro de téléphone de vendeur : renvoie vers la fiche de l'annonce sur le site AKAL.\n- Réponds dans la langue de l'utilisateur, de façon claire et concise."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [220, 0],
+      "id": "4c29613e-e18e-4a14-b172-db545b6946af",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $json.sessionId || $('Webhook').item.json.body.numero || 'session-locale' }}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1.4,
+      "position": [160, 260],
+      "id": "328959ba-2224-45b9-aca4-d257d8e737fb",
+      "name": "Postgres Chat Memory"
+    },
+    {
+      "parameters": {
+        "model": "qwen2.5:7b",
+        "options": {
+          "temperature": 0.1
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [-20, 260],
+      "id": "46bc1200-6d35-4a34-975e-4ba2bb48c07a",
+      "name": "Ollama Chat Model"
+    },
+    {
+      "parameters": {
+        "toolDescription": "Recherche rapide des terrains agricoles en vente via l'API AKAL. Paramètres : region (slug de région, ex: casablanca-settat), prix_max (en dirhams), surface_min (en hectares).",
+        "url": "http://backend:8000/api/annonces/",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "region" },
+            { "name": "prix_max" },
+            { "name": "surface_min" }
+          ]
+        },
+        "options": {},
+        "optimizeResponse": true
+      },
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.5,
+      "position": [360, 260],
+      "id": "e0961ceb-1a7e-4833-9cfd-2f7203479efc",
+      "name": "Recherche_API_AKAL"
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Exécute une requête SQL SELECT sur la base PostgreSQL AKAL pour rechercher des parcelles par caractéristiques précises (commune, province, eau, sol, AgriScore, statut foncier, surface, prix).",
+        "operation": "executeQuery",
+        "query": "{{ $fromAI('query', 'La requête SQL SELECT PostgreSQL valide à exécuter sur la base AKAL', 'string') }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgresTool",
+      "typeVersion": 2.5,
+      "position": [540, 260],
+      "id": "22222222-2222-4222-8222-222222222202",
+      "name": "Requete_SQL_Parcelles"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [640, 0],
+      "id": "d2dbbcaa-f698-40f4-8d8c-ebce4c378def",
+      "name": "Respond to Webhook"
+    }
+  ],
+  "connections": {
+    "Chat Test n8n": {
+      "main": [[{ "node": "AI Agent", "type": "main", "index": 0 }]]
+    },
+    "Webhook": {
+      "main": [[{ "node": "AI Agent", "type": "main", "index": 0 }]]
+    },
+    "Postgres Chat Memory": {
+      "ai_memory": [[{ "node": "AI Agent", "type": "ai_memory", "index": 0 }]]
+    },
+    "Ollama Chat Model": {
+      "ai_languageModel": [[{ "node": "AI Agent", "type": "ai_languageModel", "index": 0 }]]
+    },
+    "Recherche_API_AKAL": {
+      "ai_tool": [[{ "node": "AI Agent", "type": "ai_tool", "index": 0 }]]
+    },
+    "Requete_SQL_Parcelles": {
+      "ai_tool": [[{ "node": "AI Agent", "type": "ai_tool", "index": 0 }]]
+    },
+    "AI Agent": {
+      "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
