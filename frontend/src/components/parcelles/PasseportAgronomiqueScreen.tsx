@@ -248,7 +248,7 @@ export default function PasseportAgronomiqueScreen({ parcelle }: { parcelle: Par
             <li>
               Chaque dimension porte sa source, sa résolution et une confiance : une dimension indisponible
               sort du calcul : le score porte alors sur les autres et une fourchette (plancher – plafond)
-              indique jusqu'où la dimension manquante pourrait le faire varier.
+              indique jusqu&apos;où la dimension manquante pourrait le faire varier.
             </li>
             <li>Un point GPS avec zone tampon ne représente pas toute la surface d&apos;une parcelle irrégulière.</li>
             <li>
